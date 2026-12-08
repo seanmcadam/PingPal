@@ -40,23 +40,32 @@ func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.Se
 			packets.PacketsDropped++
 		}
 
-		if sessConfig.PktDropTimeS > 0 {
-			firstValid := 0
-			// Oldest records are at the front of the slice
-			validAfter := time.Now().Add(-time.Duration(sessConfig.PktDropTimeS * uint64(time.Second)))
-			for i, PacketRec := range packets.PacketDQ {
-				if PacketRec.TimeSent.Compare(validAfter) > 0 {
-					firstValid = i
-					break
-				}
-			}
-			packets.PacketDQ = packets.PacketDQ[firstValid:]
-		}
+		packets.PacketDQ = trimPacketWindow(packets.PacketDQ, sessConfig.PktDropTimeS, time.Now())
 
 		packets.Lock.Unlock()
 
 		time.Sleep(time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second)))
 	}
+}
+
+// trimPacketWindow drops records sent at or before now-pktDropTimeS.
+// The queue is oldest-first. A zero window keeps every record. When no
+// record is newer than the cutoff, the result is empty.
+func trimPacketWindow(dq []PacketRecord, pktDropTimeS uint64, now time.Time) []PacketRecord {
+	if pktDropTimeS == 0 {
+		return dq
+	}
+	validAfter := now.Add(-time.Duration(pktDropTimeS * uint64(time.Second)))
+	// Oldest records are at the front. Begin past the end so a queue with
+	// no record inside the window is cleared.
+	firstValid := len(dq)
+	for i, rec := range dq {
+		if rec.TimeSent.Compare(validAfter) > 0 {
+			firstValid = i
+			break
+		}
+	}
+	return dq[firstValid:]
 }
 
 func CheckLatencyICMP(ipAddr string, timeout time.Duration) (float64, time.Time, bool, error) {
