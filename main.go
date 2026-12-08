@@ -25,7 +25,8 @@ func main() {
 
 	input, err := config.ParseFlagsWithValidation()
 	if err != nil {
-		fmt.Errorf("Error parsing input flags: %v", err)
+		goncurses.End()
+		fmt.Printf("Error parsing input flags: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -46,7 +47,5 @@ func main() {
 		display.UpdateScreen(&sessAddr, stdscr, &input.Settings)
 	}()
 
-	for true {
-
-	}
+	select {}
 }
