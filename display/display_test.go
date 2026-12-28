@@ -153,7 +153,7 @@ func TestCompactErrAndClipLine(t *testing.T) {
 	}
 }
 
-func TestDrawFrameWritesClippedRowsInOneBuffer(t *testing.T) {
+func TestDrawFrameFullScreenOmitsTrailingNewline(t *testing.T) {
 	session := map[string]*latency.AddressRecord{
 		"9.9.9.9": {
 			PacketDQ: []latency.PacketRecord{{Latency: 12.5}},
@@ -171,13 +171,40 @@ func TestDrawFrameWritesClippedRowsInOneBuffer(t *testing.T) {
 	got := buf.String()
 	want := "\x1b[H" +
 		clipLine(GenOutputString("1.1.1.1", session["1.1.1.1"]), 20) + "\x1b[K\r\n" +
-		clipLine(GenOutputString("8.8.8.8", session["8.8.8.8"]), 20) + "\x1b[K\r\n" +
-		"\x1b[J"
+		clipLine(GenOutputString("8.8.8.8", session["8.8.8.8"]), 20) + "\x1b[K"
 	if got != want {
 		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
 	}
 	if strings.Contains(got, "9.9.9.9") {
 		t.Fatalf("drawFrame included a row past the terminal height: %q", got)
+	}
+	if strings.HasSuffix(got, "\r\n") {
+		t.Fatalf("full-screen frame ended with \\r\\n: %q", got)
+	}
+	if strings.Contains(got, "\x1b[J") {
+		t.Fatalf("full-screen frame cleared below the last row: %q", got)
+	}
+}
+
+func TestDrawFramePartialScreenClearsRowsBelow(t *testing.T) {
+	session := map[string]*latency.AddressRecord{
+		"1.1.1.1": {},
+		"8.8.8.8": {
+			PacketDQ: []latency.PacketRecord{{Dropped: true}},
+		},
+	}
+
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 40, 4); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	got := buf.String()
+	want := "\x1b[H" +
+		clipLine(GenOutputString("1.1.1.1", session["1.1.1.1"]), 40) + "\x1b[K\r\n" +
+		clipLine(GenOutputString("8.8.8.8", session["8.8.8.8"]), 40) + "\x1b[K\r\n" +
+		"\x1b[J"
+	if got != want {
+		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
 	}
 }
 

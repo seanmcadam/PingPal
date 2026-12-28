@@ -156,11 +156,18 @@ func drawFrame(w io.Writer, session map[string]*latency.AddressRecord, width, he
 		if row >= height {
 			break
 		}
+		if row > 0 {
+			buf.WriteString("\r\n")
+		}
 		buf.WriteString(clipLine(GenOutputString(addr, session[addr]), width))
-		buf.WriteString("\x1b[K\r\n")
+		buf.WriteString("\x1b[K")
 		row++
 	}
-	buf.WriteString("\x1b[J")
+	if row == 0 {
+		buf.WriteString("\x1b[J")
+	} else if row < height {
+		buf.WriteString("\r\n\x1b[J")
+	}
 	_, err := w.Write(buf.Bytes())
 	return err
 }
