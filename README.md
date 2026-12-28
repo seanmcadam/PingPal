@@ -61,6 +61,16 @@ Rows are sorted by target name. Until the first probe is recorded, a row is the 
 - `SIGINT` / `SIGTERM` exit
 - Terminal resize redraws the screen
 
+## Versioning
+
+PingPal uses Semantic Versioning. Release tags are `vMAJOR.MINOR.PATCH`, with optional prereleases such as `v0.1.0-rc.1`. Versioning starts at `v0.1.0`.
+
+Versions are cut with annotated git tags:
+
+```
+git tag -a v0.1.0 -m "v0.1.0"
+```
+
 ## License
 
 PingPal is licensed under the GNU General Public License v2.0 only (`GPL-2.0-only`). See [LICENSE](LICENSE).
