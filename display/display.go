@@ -1,6 +1,7 @@
 package display
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"time"
@@ -56,13 +57,30 @@ func orderedAddresses(session map[string]*latency.AddressRecord) []string {
 	return addrs
 }
 
-func UpdateScreen(SessionAddresses *map[string]*latency.AddressRecord, stdscr *goncurses.Window, sessConfig *config.SessionSettings) {
-	for true {
-		stdscr.Clear()
-		for _, addr := range orderedAddresses(*SessionAddresses) {
-			stdscr.Println(GenOutputString(addr, (*SessionAddresses)[addr]))
-			stdscr.Refresh()
+func UpdateScreen(ctx context.Context, cancel context.CancelFunc, SessionAddresses *map[string]*latency.AddressRecord, stdscr *goncurses.Window, sessConfig *config.SessionSettings) {
+	stdscr.Timeout(100)
+	refreshEvery := time.Duration(sessConfig.DisplayRefreshTimeS * uint64(time.Second))
+	nextRefresh := time.Time{}
+
+	for {
+		if ctx.Err() != nil {
+			return
 		}
-		time.Sleep(time.Duration(sessConfig.DisplayRefreshTimeS * uint64(time.Second)))
+
+		now := time.Now()
+		if !now.Before(nextRefresh) {
+			stdscr.Clear()
+			for _, addr := range orderedAddresses(*SessionAddresses) {
+				stdscr.Println(GenOutputString(addr, (*SessionAddresses)[addr]))
+				stdscr.Refresh()
+			}
+			nextRefresh = now.Add(refreshEvery)
+		}
+
+		switch stdscr.GetChar() {
+		case 'q', 'Q':
+			cancel()
+			return
+		}
 	}
 }

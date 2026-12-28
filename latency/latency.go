@@ -1,6 +1,7 @@
 package latency
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -100,16 +101,25 @@ func (p *prober) Close() error {
 	return p.conn.Close()
 }
 
-func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings) {
+func MonitorLatency(ctx context.Context, ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings) {
+	monitorLatency(ctx, ipAddr, packets, sessConfig, listenProber)
+}
+
+func monitorLatency(ctx context.Context, ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings, listen func() (*prober, error)) {
 	timeout := time.Duration(sessConfig.ConnectionTimeoutS * uint64(time.Second))
-	p, listenErr := listenProber()
+	p, listenErr := listen()
 	if listenErr != nil {
 		listenErr = fmt.Errorf("error creating ICMP listener: %w", listenErr)
 	} else {
 		defer p.Close()
 	}
 
+	interval := time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second))
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+
 		var (
 			latency  float64
 			sentTime time.Time
@@ -119,10 +129,22 @@ func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.Se
 		if p == nil {
 			latency, sentTime, dropped, err = 0, time.Now(), true, listenErr
 		} else {
-			latency, sentTime, dropped, err = p.Probe(ipAddr, timeout)
+			latency, sentTime, dropped, err = p.probe(ctx, ipAddr, timeout)
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		recordProbe(packets, PacketRecord{TimeSent: sentTime, Err: err, Latency: latency, Dropped: dropped}, sessConfig.PktDropTimeS, time.Now())
-		time.Sleep(time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second)))
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return
+		case <-timer.C:
+		}
 	}
 }
 
@@ -170,6 +192,10 @@ func CheckLatencyICMP(ipAddr string, timeout time.Duration) (float64, time.Time,
 }
 
 func (p *prober) Probe(ipAddr string, timeout time.Duration) (float64, time.Time, bool, error) {
+	return p.probe(context.Background(), ipAddr, timeout)
+}
+
+func (p *prober) probe(ctx context.Context, ipAddr string, timeout time.Duration) (float64, time.Time, bool, error) {
 	dst, err := net.ResolveIPAddr("ip4", ipAddr)
 	if err != nil {
 		return 0, time.Now(), true, fmt.Errorf("error resolving IP address: %w", err)
@@ -196,8 +222,23 @@ func (p *prober) Probe(ipAddr string, timeout time.Duration) (float64, time.Time
 		return 0, time.Now(), true, fmt.Errorf("error marshaling ICMP message: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return 0, time.Now(), false, err
+	}
+
 	if err := p.conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return 0, time.Now(), true, fmt.Errorf("error setting deadline: %w", err)
+	}
+
+	stop := context.AfterFunc(ctx, func() {
+		_ = p.conn.SetDeadline(time.Unix(0, 0))
+	})
+	defer stop()
+
+	// AfterFunc may have expired the deadline before SetDeadline above.
+	if ctx.Err() != nil {
+		_ = p.conn.SetDeadline(time.Unix(0, 0))
+		return 0, time.Now(), false, ctx.Err()
 	}
 
 	var destAddr net.Addr = dst
@@ -207,6 +248,9 @@ func (p *prober) Probe(ipAddr string, timeout time.Duration) (float64, time.Time
 
 	startTime := time.Now()
 	if _, err := p.conn.WriteTo(msgBytes, destAddr); err != nil {
+		if ctx.Err() != nil {
+			return 0, startTime, false, ctx.Err()
+		}
 		return 0, startTime, true, fmt.Errorf("error sending ICMP packet: %w", err)
 	}
 
@@ -214,6 +258,9 @@ func (p *prober) Probe(ipAddr string, timeout time.Duration) (float64, time.Time
 	for {
 		n, peer, err := p.conn.ReadFrom(reply)
 		if err != nil {
+			if ctx.Err() != nil {
+				return 0, startTime, false, ctx.Err()
+			}
 			return 0, startTime, true, fmt.Errorf("error receiving ICMP reply: %w", err)
 		}
 

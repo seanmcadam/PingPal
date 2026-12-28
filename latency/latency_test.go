@@ -1,6 +1,7 @@
 package latency
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/PingPal/config"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 )
@@ -360,6 +362,165 @@ func TestCheckLatencyICMPUnreachableTimesOut(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("timeout took %s, want around 300ms", elapsed)
+	}
+}
+
+func TestMonitorLatencyStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &AddressRecord{}
+	settings := &config.SessionSettings{
+		ConnectionTimeoutS:    1,
+		LatencyCheckIntervalS: 30,
+		PktDropTimeS:          10,
+	}
+
+	done := make(chan struct{})
+	go func() {
+		MonitorLatency(ctx, "127.0.0.1", rec, settings)
+		close(done)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("MonitorLatency did not stop after context cancel")
+	}
+}
+
+type silentConn struct {
+	mu       sync.Mutex
+	deadline time.Time
+	closed   bool
+	wake     chan struct{}
+	wrote    chan struct{}
+}
+
+func newSilentConn() *silentConn {
+	return &silentConn{
+		wake:  make(chan struct{}, 1),
+		wrote: make(chan struct{}),
+	}
+}
+
+func (c *silentConn) notify() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *silentConn) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+func (c *silentConn) LocalAddr() net.Addr {
+	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9}
+}
+
+func (c *silentConn) SetDeadline(deadline time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	c.deadline = deadline
+	c.notify()
+	return nil
+}
+
+func (c *silentConn) WriteTo(b []byte, dst net.Addr) (int, error) {
+	select {
+	case <-c.wrote:
+	default:
+		close(c.wrote)
+	}
+	return len(b), nil
+}
+
+func (c *silentConn) ReadFrom([]byte) (int, net.Addr, error) {
+	for {
+		c.mu.Lock()
+		closed := c.closed
+		deadline := c.deadline
+		c.mu.Unlock()
+		if closed {
+			return 0, nil, net.ErrClosed
+		}
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return 0, nil, timeoutError{}
+		}
+
+		var timeout <-chan time.Time
+		var timer *time.Timer
+		if !deadline.IsZero() {
+			wait := time.Until(deadline)
+			if wait <= 0 {
+				return 0, nil, timeoutError{}
+			}
+			timer = time.NewTimer(wait)
+			timeout = timer.C
+		}
+
+		select {
+		case <-c.wake:
+			if timer != nil {
+				timer.Stop()
+			}
+		case <-timeout:
+		}
+	}
+}
+
+func TestMonitorLatencyCancelUnblocksSilentProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &AddressRecord{}
+	settings := &config.SessionSettings{
+		ConnectionTimeoutS:    30,
+		LatencyCheckIntervalS: 30,
+		PktDropTimeS:          10,
+	}
+	conn := newSilentConn()
+
+	done := make(chan struct{})
+	go func() {
+		monitorLatency(ctx, "127.0.0.1", rec, settings, func() (*prober, error) {
+			return &prober{conn: conn, id: 1}, nil
+		})
+		close(done)
+	}()
+
+	select {
+	case <-conn.wrote:
+	case <-time.After(2 * time.Second):
+		t.Fatal("silent probe did not start")
+	}
+
+	start := time.Now()
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("MonitorLatency stayed blocked on silent ReadFrom after cancel")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("cancel took %s, want well under the 30s probe timeout", elapsed)
+	}
+
+	rec.Lock.Lock()
+	defer rec.Lock.Unlock()
+	if len(rec.PacketDQ) != 0 {
+		t.Fatalf("cancellation recorded %d probe(s), want none", len(rec.PacketDQ))
+	}
+	if rec.PacketsDropped != 0 {
+		t.Fatalf("PacketsDropped = %d, want 0", rec.PacketsDropped)
 	}
 }
 

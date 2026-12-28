@@ -2,6 +2,7 @@ package config
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"strings"
 )
@@ -22,9 +23,33 @@ func ParseFlagsWithValidation() (*Input, error) {
 		return nil, err
 	}
 
-	input := Input{Addresses: []string(aFlag), Settings: *settings}
+	addresses := append([]string{}, aFlag...)
+	addresses = append(addresses, fs.Args()...)
+	if len(addresses) == 0 {
+		return nil, fmt.Errorf("no targets specified; provide hosts as arguments or with -a")
+	}
 
-	return &input, nil
+	if err := requirePositive("-d", "display refresh interval", settings.DisplayRefreshTimeS); err != nil {
+		return nil, err
+	}
+	if err := requirePositive("-l", "probe interval", settings.LatencyCheckIntervalS); err != nil {
+		return nil, err
+	}
+	if err := requirePositive("-c", "connection timeout", settings.ConnectionTimeoutS); err != nil {
+		return nil, err
+	}
+	if err := requirePositive("-p", "averaging window", settings.PktDropTimeS); err != nil {
+		return nil, err
+	}
+
+	return &Input{Addresses: addresses, Settings: *settings}, nil
+}
+
+func requirePositive(flagName, label string, value uint64) error {
+	if value == 0 {
+		return fmt.Errorf("%s (%s) must be greater than 0", label, flagName)
+	}
+	return nil
 }
 
 type Input struct {
