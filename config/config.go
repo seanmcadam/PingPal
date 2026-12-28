@@ -7,20 +7,32 @@ import (
 	"strings"
 )
 
-func ParseFlagsWithValidation() (*Input, error) {
+func ParseFlagsWithValidation(version string) (*Input, error) {
 	settings := &SessionSettings{}
 	var aFlag StringSliceFlag
+	var showVersion bool
 
 	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintf(out, "PingPal %s\n", version)
+		fmt.Fprintf(out, "Usage of %s:\n", fs.Name())
+		fs.PrintDefaults()
+	}
 
 	fs.Uint64Var(&settings.DisplayRefreshTimeS, "d", 1, "Display refresh rate in seconds (uint64)")
 	fs.Uint64Var(&settings.PktDropTimeS, "p", 300, "Time to average latency and packet loss across in seconds (uint64)")
 	fs.Uint64Var(&settings.LatencyCheckIntervalS, "l", 5, "Latency check interval seconds (uint64)")
 	fs.Uint64Var(&settings.ConnectionTimeoutS, "c", 2, "Connection timeout in seconds (uint64)")
 	fs.Var(&aFlag, "a", "IP address to monitor (string, repeatable)")
+	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return nil, err
+	}
+
+	if showVersion {
+		return &Input{ShowVersion: true}, nil
 	}
 
 	addresses := append([]string{}, aFlag...)
@@ -53,8 +65,9 @@ func requirePositive(flagName, label string, value uint64) error {
 }
 
 type Input struct {
-	Settings  SessionSettings
-	Addresses []string
+	Settings    SessionSettings
+	Addresses   []string
+	ShowVersion bool
 }
 
 type SessionSettings struct {
