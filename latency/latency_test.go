@@ -1,6 +1,7 @@
 package latency
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/PingPal/config"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 )
@@ -360,6 +362,31 @@ func TestCheckLatencyICMPUnreachableTimesOut(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("timeout took %s, want around 300ms", elapsed)
+	}
+}
+
+func TestMonitorLatencyStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &AddressRecord{}
+	settings := &config.SessionSettings{
+		ConnectionTimeoutS:    1,
+		LatencyCheckIntervalS: 30,
+		PktDropTimeS:          10,
+	}
+
+	done := make(chan struct{})
+	go func() {
+		MonitorLatency(ctx, "127.0.0.1", rec, settings)
+		close(done)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("MonitorLatency did not stop after context cancel")
 	}
 }
 

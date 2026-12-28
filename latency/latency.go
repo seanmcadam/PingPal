@@ -1,6 +1,7 @@
 package latency
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -100,7 +101,7 @@ func (p *prober) Close() error {
 	return p.conn.Close()
 }
 
-func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings) {
+func MonitorLatency(ctx context.Context, ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings) {
 	timeout := time.Duration(sessConfig.ConnectionTimeoutS * uint64(time.Second))
 	p, listenErr := listenProber()
 	if listenErr != nil {
@@ -109,7 +110,12 @@ func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.Se
 		defer p.Close()
 	}
 
+	interval := time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second))
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+
 		var (
 			latency  float64
 			sentTime time.Time
@@ -122,7 +128,16 @@ func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.Se
 			latency, sentTime, dropped, err = p.Probe(ipAddr, timeout)
 		}
 		recordProbe(packets, PacketRecord{TimeSent: sentTime, Err: err, Latency: latency, Dropped: dropped}, sessConfig.PktDropTimeS, time.Now())
-		time.Sleep(time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second)))
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return
+		case <-timer.C:
+		}
 	}
 }
 
