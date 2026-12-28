@@ -31,6 +31,62 @@ ARCH=amd64 VERSION=v0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist/
 ARCH=amd64 VERSION=v0.1.0 nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
 ```
 
+Offline or artifact installs can use the downloaded `.deb` directly:
+
+```
+sudo apt install ./pingpal_<ver>-1_amd64.deb
+```
+
+## Install on Ubuntu / Linux Mint (APT — automatic updates)
+
+Add the signed GitHub Pages APT repository once. After that, `apt upgrade` and Mint's Update Manager pick up new PingPal releases automatically.
+
+```
+curl -fsSL https://seanmcadam.github.io/PingPal/pingpal.gpg | sudo tee /usr/share/keyrings/pingpal.gpg > /dev/null
+sudo tee /etc/apt/sources.list.d/pingpal.sources > /dev/null <<'EOF'
+Types: deb
+URIs: https://seanmcadam.github.io/PingPal/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/pingpal.gpg
+EOF
+sudo apt update && sudo apt install pingpal
+```
+
+## Install on Fedora / RHEL (DNF — automatic updates)
+
+```
+sudo tee /etc/yum.repos.d/pingpal.repo > /dev/null <<'EOF'
+[pingpal]
+name=PingPal
+baseurl=https://seanmcadam.github.io/PingPal/rpm/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://seanmcadam.github.io/PingPal/pingpal.asc
+EOF
+sudo dnf install pingpal
+```
+
+`dnf upgrade` then installs later PingPal releases from the same repository.
+
+## Maintainer: one-time APT/RPM repo setup
+
+1. Generate a dedicated GPG signing key and export the armored private key:
+
+```
+gpg --quick-generate-key "PingPal APT/RPM signing key" rsa4096 sign never
+gpg --armor --export-secret-keys "PingPal APT/RPM signing key"
+```
+
+2. Add `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE` if the key is passphrase-protected) in GitHub repo Settings -> Secrets and variables -> Actions.
+
+3. Enable GitHub Pages in Settings -> Pages (Deploy from branch `gh-pages` / `/ (root)`).
+
+4. Run the `Package` workflow manually with `version: v0.1.0` and `publish: true`, or push the next `v*` tag.
+
+The publish job runs `packaging/build-repos.sh` and updates the `gh-pages` branch. It does not create a GitHub Release.
+
 ## Run
 
 ```

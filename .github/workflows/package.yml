@@ -9,6 +9,11 @@ on:
         description: Package version (defaults to git describe or v0.0.0-dev)
         required: false
         default: ''
+      publish:
+        description: Publish signed APT/RPM repos to gh-pages
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -107,3 +112,94 @@ jobs:
             dist/*.rpm
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check GPG signing secret
+        id: gpg
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "::notice::GPG_PRIVATE_KEY is not configured. Skipping APT/RPM repo publish. Add GPG_PRIVATE_KEY (and GPG_PASSPHRASE if the key is passphrase-protected) in Settings -> Secrets and variables -> Actions, enable GitHub Pages from the gh-pages branch, then re-run this workflow."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gpg.outputs.configured == 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Import GPG signing key
+        if: steps.gpg.outputs.configured == 'true'
+        id: import
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          export GNUPGHOME
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --yes --import
+          fingerprint="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [ -z "$fingerprint" ]; then
+            echo "failed to import GPG_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "Imported signing key $fingerprint"
+
+      - name: Install repository tools
+        if: steps.gpg.outputs.configured == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils createrepo-c rpm gnupg
+
+      - name: Download packages
+        if: steps.gpg.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pingpal-packages
+          path: dist
+
+      - name: Check out gh-pages
+        if: steps.gpg.outputs.configured == 'true'
+        run: |
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            git fetch origin gh-pages
+            git worktree add pages FETCH_HEAD
+            git -C pages checkout -B gh-pages
+          else
+            git worktree add --orphan -b gh-pages pages
+          fi
+
+      - name: Build signed APT and RPM repositories
+        if: steps.gpg.outputs.configured == 'true'
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          packaging/build-repos.sh \
+            --repo-dir pages \
+            --dist-dir dist \
+            --gpg-key "${{ steps.import.outputs.fingerprint }}"
+
+      - name: Commit and push gh-pages
+        if: steps.gpg.outputs.configured == 'true'
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C pages add -A
+          if git -C pages diff --cached --quiet; then
+            echo "gh-pages already up to date"
+            exit 0
+          fi
+          git -C pages commit -m "Publish signed APT and RPM repositories."
+          git -C pages push origin HEAD:gh-pages

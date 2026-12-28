@@ -52,11 +52,11 @@ jobs:
       - name: Govulncheck
         run: govulncheck ./...
 
-      - name: Install nfpm and rpm
+      - name: Install nfpm and packaging tools
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
           sudo apt-get update
-          sudo apt-get install -y rpm
+          sudo apt-get install -y rpm dpkg-dev apt-utils createrepo-c gnupg gzip
 
       - name: Smoke-test packages
         run: |
@@ -72,3 +72,58 @@ jobs:
           dpkg-deb -c dist/*.deb
           rpm -qp --info dist/*.rpm
           rpm -qpl dist/*.rpm
+
+      - name: Smoke-test signed APT and RPM repositories
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key "PingPal CI <pingpal-ci@localhost>" rsa2048 sign never
+          fingerprint="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          repo="$(mktemp -d)"
+          packaging/build-repos.sh --repo-dir "$repo" --dist-dir dist --gpg-key "$fingerprint"
+          packaging/build-repos.sh --repo-dir "$repo" --dist-dir dist --gpg-key "$fingerprint"
+          if grep -E 'Release\.tmp|InRelease|Release\.gpg' "$repo/apt/dists/stable/Release"; then
+            echo "Release hashed stale signature or temp files" >&2
+            exit 1
+          fi
+          gpgv --keyring "$repo/pingpal.gpg" "$repo/apt/dists/stable/InRelease"
+          gpgv --keyring "$repo/pingpal.gpg" "$repo/rpm/x86_64/repodata/repomd.xml.asc" "$repo/rpm/x86_64/repodata/repomd.xml"
+          apt_root="$(mktemp -d)"
+          mkdir -p \
+            "$apt_root/etc/apt/apt.conf.d" \
+            "$apt_root/etc/apt/trusted.gpg.d" \
+            "$apt_root/var/lib/apt/lists/partial" \
+            "$apt_root/var/cache/apt/archives/partial" \
+            "$apt_root/var/lib/dpkg"
+          printf 'deb [signed-by=%s] file://%s/apt stable main\n' "$repo/pingpal.gpg" "$repo" >"$apt_root/etc/apt/pingpal.list"
+          : >"$apt_root/var/lib/dpkg/status"
+          printf '%s\n' \
+            '#clear APT::Update::Post-Invoke;' \
+            '#clear APT::Update::Post-Invoke-Success;' \
+            '#clear DPkg::Post-Invoke;' \
+            "Dir::Etc::parts \"$apt_root/etc/apt/apt.conf.d\";" \
+            >"$apt_root/etc/apt/apt.conf"
+          export APT_CONFIG="$apt_root/etc/apt/apt.conf"
+          apt-get update \
+            -o Dir::Etc::sourcelist="$apt_root/etc/apt/pingpal.list" \
+            -o Dir::Etc::sourceparts="-" \
+            -o Dir::Etc::trusted="$apt_root/etc/apt/trusted.gpg" \
+            -o Dir::Etc::trustedparts="$apt_root/etc/apt/trusted.gpg.d" \
+            -o Dir::Etc::parts="$apt_root/etc/apt/apt.conf.d" \
+            -o Dir::State="$apt_root/var/lib/apt" \
+            -o Dir::State::status="$apt_root/var/lib/dpkg/status" \
+            -o Dir::Cache="$apt_root/var/cache/apt" \
+            -o Dir::Cache::archives="$apt_root/var/cache/apt/archives" \
+            -o Acquire::Languages=none
+          policy="$(apt-cache policy pingpal \
+            -o Dir::Etc::sourcelist="$apt_root/etc/apt/pingpal.list" \
+            -o Dir::Etc::sourceparts="-" \
+            -o Dir::Etc::trusted="$apt_root/etc/apt/trusted.gpg" \
+            -o Dir::Etc::trustedparts="$apt_root/etc/apt/trusted.gpg.d" \
+            -o Dir::Etc::parts="$apt_root/etc/apt/apt.conf.d" \
+            -o Dir::State="$apt_root/var/lib/apt" \
+            -o Dir::State::status="$apt_root/var/lib/dpkg/status" \
+            -o Dir::Cache="$apt_root/var/cache/apt" \
+            -o Dir::Cache::archives="$apt_root/var/cache/apt/archives")"
+          echo "$policy"
+          echo "$policy" | grep pingpal
