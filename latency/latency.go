@@ -3,6 +3,7 @@ package latency
 import (
 	"fmt"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,10 @@ type prober struct {
 }
 
 var nextEchoID atomic.Uint32
+
+func init() {
+	nextEchoID.Store(uint32(os.Getpid() & 0xffff))
+}
 
 func allocEchoID() int {
 	for {

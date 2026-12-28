@@ -362,3 +362,38 @@ func TestCheckLatencyICMPUnreachableTimesOut(t *testing.T) {
 		t.Fatalf("timeout took %s, want around 300ms", elapsed)
 	}
 }
+
+func TestAllocEchoIDUniqueNonZeroWraparound(t *testing.T) {
+	orig := nextEchoID.Load()
+	t.Cleanup(func() { nextEchoID.Store(orig) })
+
+	nextEchoID.Store(0)
+	seen := make(map[int]struct{}, 512)
+	for i := 0; i < 512; i++ {
+		id := allocEchoID()
+		if id < 1 || id > 0xffff {
+			t.Fatalf("id = %d, want 1..0xffff", id)
+		}
+		if _, dup := seen[id]; dup {
+			t.Fatalf("duplicate id %d", id)
+		}
+		seen[id] = struct{}{}
+	}
+
+	nextEchoID.Store(0xfffe)
+	first := allocEchoID()
+	wrappedZero := allocEchoID()
+	afterWrap := allocEchoID()
+	if first != 0xffff {
+		t.Fatalf("pre-wrap id = %d, want 0xffff", first)
+	}
+	if wrappedZero == 0 || afterWrap == 0 {
+		t.Fatalf("wrap produced zero id: %d then %d", wrappedZero, afterWrap)
+	}
+	if wrappedZero != 1 || afterWrap != 2 {
+		t.Fatalf("wrap ids = %d, %d, want 1, 2", wrappedZero, afterWrap)
+	}
+	if first == wrappedZero || wrappedZero == afterWrap {
+		t.Fatal("wrap ids were not unique")
+	}
+}
