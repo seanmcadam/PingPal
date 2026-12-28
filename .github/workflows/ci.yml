@@ -31,11 +31,8 @@ jobs:
             exit 1
           fi
 
-      - name: Install CGO dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libncurses-dev
-
       - name: Build
-        run: go build ./...
+        run: CGO_ENABLED=0 go build ./...
 
       - name: Vet
         run: go vet ./...
@@ -54,3 +51,24 @@ jobs:
 
       - name: Govulncheck
         run: govulncheck ./...
+
+      - name: Install nfpm and rpm
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          sudo apt-get update
+          sudo apt-get install -y rpm
+
+      - name: Smoke-test packages
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=v0.0.0-dev" -o dist/pingpal-amd64 .
+          file dist/pingpal-amd64
+          ldd_out="$(ldd dist/pingpal-amd64 2>&1 || true)"
+          echo "$ldd_out"
+          echo "$ldd_out" | grep -q 'not a dynamic executable'
+          ARCH=amd64 VERSION=v0.0.0-dev nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+          ARCH=amd64 VERSION=v0.0.0-dev nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          dpkg-deb -I dist/*.deb
+          dpkg-deb -c dist/*.deb
+          rpm -qp --info dist/*.rpm
+          rpm -qpl dist/*.rpm

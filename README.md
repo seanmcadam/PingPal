@@ -4,24 +4,31 @@ Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an i
 
 ## Build
 
+PingPal is a pure-Go program. Static Linux binaries are built with CGO disabled.
+
 Requires:
 
 - Go (version in `go.mod`)
-- `pkg-config`
-- `libncurses-dev` (CGO dependency of `github.com/gbin/goncurses`)
-
-On Debian/Ubuntu:
 
 ```
-sudo apt-get install pkg-config libncurses-dev
-go build -o pingpal .
-go build -ldflags "-X main.version=v0.1.0" -o pingpal .
+CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=v0.1.0" -o pingpal .
 ```
 
 Unstamped builds report `dev`, or the module version when installed with `go install`. To embed a git tag:
 
 ```
-go build -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o pingpal .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe --tags --always --dirty)" -o pingpal .
+```
+
+## Packages
+
+`.deb` and `.rpm` packages are built with [nfpm](https://nfpm.goreleaser.com/) from `packaging/nfpm.yaml`. Each package installs a static `/usr/bin/pingpal` binary. The postinstall script applies `cap_net_raw+ep` when `setcap` is available so the process can fall back to a raw ICMP socket without running as root.
+
+```
+mkdir -p dist
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=v0.1.0" -o dist/pingpal-amd64 .
+ARCH=amd64 VERSION=v0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+ARCH=amd64 VERSION=v0.1.0 nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
 ```
 
 ## Run
@@ -66,6 +73,7 @@ Rows are sorted by target name. Until the first probe is recorded, a row is the 
 ## Keys and signals
 
 - `q` / `Q` exits
+- `Ctrl-C` exits
 - `SIGINT` / `SIGTERM` exit
 - Terminal resize redraws the screen
 
