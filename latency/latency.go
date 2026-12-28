@@ -15,10 +15,8 @@ import (
 )
 
 type AddressRecord struct {
-	Lock               sync.Mutex
-	PacketsSentSuccess uint64
-	PacketsDropped     uint64
-	PacketDQ           []PacketRecord
+	Lock     sync.Mutex
+	PacketDQ []PacketRecord
 }
 
 type PacketRecord struct {
@@ -153,12 +151,6 @@ func recordProbe(packets *AddressRecord, rec PacketRecord, pktDropTimeS uint64, 
 	defer packets.Lock.Unlock()
 
 	packets.PacketDQ = append(packets.PacketDQ, rec)
-	if rec.Latency > 0 || rec.Dropped {
-		packets.PacketsSentSuccess++
-	}
-	if rec.Dropped {
-		packets.PacketsDropped++
-	}
 	packets.PacketDQ = trimPacketWindow(packets.PacketDQ, pktDropTimeS, now)
 }
 
