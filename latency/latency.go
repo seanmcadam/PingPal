@@ -3,8 +3,8 @@ package latency
 import (
 	"fmt"
 	"net"
-	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/seanmcadam/PingPal/config"
@@ -26,26 +26,113 @@ type PacketRecord struct {
 	Dropped  bool
 }
 
+type icmpConn interface {
+	Close() error
+	LocalAddr() net.Addr
+	ReadFrom([]byte) (int, net.Addr, error)
+	SetDeadline(time.Time) error
+	WriteTo([]byte, net.Addr) (int, error)
+}
+
+type prober struct {
+	conn     icmpConn
+	datagram bool
+	id       int
+	seq      int
+}
+
+var nextEchoID atomic.Uint32
+
+func allocEchoID() int {
+	for {
+		id := int(nextEchoID.Add(1) & 0xffff)
+		if id != 0 {
+			return id
+		}
+	}
+}
+
+func listenICMP() (icmpConn, bool, error) {
+	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
+	if err == nil {
+		return conn, true, nil
+	}
+	udpErr := err
+
+	conn, err = icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+	if err == nil {
+		return conn, false, nil
+	}
+	return nil, false, fmt.Errorf("unable to open ICMP socket (udp4: %v; ip4:icmp: %w)", udpErr, err)
+}
+
+func listenProber() (*prober, error) {
+	conn, datagram, err := listenICMP()
+	if err != nil {
+		return nil, err
+	}
+	id := allocEchoID()
+	if datagram {
+		if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok && ua.Port != 0 {
+			id = ua.Port & 0xffff
+		}
+	}
+	return &prober{conn: conn, datagram: datagram, id: id}, nil
+}
+
+func ICMPAvailable() error {
+	p, err := listenProber()
+	if err != nil {
+		return err
+	}
+	return p.Close()
+}
+
+func (p *prober) Close() error {
+	if p == nil || p.conn == nil {
+		return nil
+	}
+	return p.conn.Close()
+}
+
 func MonitorLatency(ipAddr string, packets *AddressRecord, sessConfig *config.SessionSettings) {
-	for true {
-		latency, sentTime, dropped, err := CheckLatencyICMP(ipAddr, time.Duration(sessConfig.ConnectionTimeoutS*uint64(time.Second)))
-		packets.Lock.Lock()
+	timeout := time.Duration(sessConfig.ConnectionTimeoutS * uint64(time.Second))
+	p, listenErr := listenProber()
+	if listenErr != nil {
+		listenErr = fmt.Errorf("error creating ICMP listener: %w", listenErr)
+	} else {
+		defer p.Close()
+	}
 
-		packets.PacketDQ = append(packets.PacketDQ, PacketRecord{TimeSent: sentTime, Err: err, Latency: latency, Dropped: dropped})
-
-		if latency > 0 || dropped {
-			packets.PacketsSentSuccess++
+	for {
+		var (
+			latency  float64
+			sentTime time.Time
+			dropped  bool
+			err      error
+		)
+		if p == nil {
+			latency, sentTime, dropped, err = 0, time.Now(), true, listenErr
+		} else {
+			latency, sentTime, dropped, err = p.Probe(ipAddr, timeout)
 		}
-		if dropped {
-			packets.PacketsDropped++
-		}
-
-		packets.PacketDQ = trimPacketWindow(packets.PacketDQ, sessConfig.PktDropTimeS, time.Now())
-
-		packets.Lock.Unlock()
-
+		recordProbe(packets, PacketRecord{TimeSent: sentTime, Err: err, Latency: latency, Dropped: dropped}, sessConfig.PktDropTimeS, time.Now())
 		time.Sleep(time.Duration(sessConfig.LatencyCheckIntervalS * uint64(time.Second)))
 	}
+}
+
+func recordProbe(packets *AddressRecord, rec PacketRecord, pktDropTimeS uint64, now time.Time) {
+	packets.Lock.Lock()
+	defer packets.Lock.Unlock()
+
+	packets.PacketDQ = append(packets.PacketDQ, rec)
+	if rec.Latency > 0 || rec.Dropped {
+		packets.PacketsSentSuccess++
+	}
+	if rec.Dropped {
+		packets.PacketsDropped++
+	}
+	packets.PacketDQ = trimPacketWindow(packets.PacketDQ, pktDropTimeS, now)
 }
 
 // trimPacketWindow drops records sent at or before now-pktDropTimeS.
@@ -69,60 +156,106 @@ func trimPacketWindow(dq []PacketRecord, pktDropTimeS uint64, now time.Time) []P
 }
 
 func CheckLatencyICMP(ipAddr string, timeout time.Duration) (float64, time.Time, bool, error) {
-	// On most systems, you need to run as root/administrator to use raw sockets
-	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+	p, err := listenProber()
 	if err != nil {
-		return 0, time.Now(), false, fmt.Errorf("error creating ICMP listener: %w", err)
+		return 0, time.Now(), true, fmt.Errorf("error creating ICMP listener: %w", err)
 	}
-	defer conn.Close()
+	defer p.Close()
+	return p.Probe(ipAddr, timeout)
+}
 
+func (p *prober) Probe(ipAddr string, timeout time.Duration) (float64, time.Time, bool, error) {
 	dst, err := net.ResolveIPAddr("ip4", ipAddr)
 	if err != nil {
-		return 0, time.Now(), false, fmt.Errorf("error resolving IP address: %w", err)
+		return 0, time.Now(), true, fmt.Errorf("error resolving IP address: %w", err)
 	}
+
+	p.seq++
+	if p.seq > 0xffff {
+		p.seq = 1
+	}
+	seq := p.seq
 
 	msg := icmp.Message{
 		Type: ipv4.ICMPTypeEcho,
 		Code: 0,
 		Body: &icmp.Echo{
-			ID:   os.Getpid() & 0xffff,
-			Seq:  1,
+			ID:   p.id,
+			Seq:  seq,
 			Data: []byte("ping test"),
 		},
 	}
 
 	msgBytes, err := msg.Marshal(nil)
 	if err != nil {
-		return 0, time.Now(), false, fmt.Errorf("error marshaling ICMP message: %w", err)
+		return 0, time.Now(), true, fmt.Errorf("error marshaling ICMP message: %w", err)
 	}
 
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		return 0, time.Now(), false, fmt.Errorf("error setting deadline: %w", err)
+	if err := p.conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return 0, time.Now(), true, fmt.Errorf("error setting deadline: %w", err)
+	}
+
+	var destAddr net.Addr = dst
+	if p.datagram {
+		destAddr = &net.UDPAddr{IP: dst.IP}
 	}
 
 	startTime := time.Now()
-
-	_, err = conn.WriteTo(msgBytes, dst)
-	if err != nil {
-		return 0, time.Now(), false, fmt.Errorf("error sending ICMP packet: %w", err)
+	if _, err := p.conn.WriteTo(msgBytes, destAddr); err != nil {
+		return 0, startTime, true, fmt.Errorf("error sending ICMP packet: %w", err)
 	}
 
 	reply := make([]byte, 1500)
-	n, _, err := conn.ReadFrom(reply)
-	if err != nil {
-		return 0, startTime, true, fmt.Errorf("error receiving ICMP reply: %w", err)
+	for {
+		n, peer, err := p.conn.ReadFrom(reply)
+		if err != nil {
+			return 0, startTime, true, fmt.Errorf("error receiving ICMP reply: %w", err)
+		}
+
+		parsedMsg, err := icmp.ParseMessage(ipv4.ICMPTypeEcho.Protocol(), reply[:n])
+		if err != nil {
+			continue
+		}
+		if !echoReplyMatches(parsedMsg, peer, dst.IP, p.id, seq) {
+			continue
+		}
+
+		elapsed := time.Since(startTime)
+		return float64(elapsed.Microseconds()) / 1000.0, startTime, false, nil
 	}
+}
 
-	elapsed := time.Since(startTime)
-
-	parsedMsg, err := icmp.ParseMessage(ipv4.ICMPTypeEcho.Protocol(), reply[:n])
-	if err != nil {
-		return 0, startTime, false, fmt.Errorf("error parsing ICMP reply: %w", err)
+func echoReplyMatches(msg *icmp.Message, peer net.Addr, dst net.IP, id, seq int) bool {
+	if msg == nil || msg.Type != ipv4.ICMPTypeEchoReply {
+		return false
 	}
-
-	if parsedMsg.Type != ipv4.ICMPTypeEchoReply {
-		return 0, startTime, false, fmt.Errorf("received non-echo reply message: %v", parsedMsg.Type)
+	echo, ok := msg.Body.(*icmp.Echo)
+	if !ok || echo.ID != id || echo.Seq != seq {
+		return false
 	}
+	return sameIP(peerIP(peer), dst)
+}
 
-	return float64(elapsed.Microseconds()) / 1000.0, startTime, false, nil // Return latency in milliseconds
+func peerIP(peer net.Addr) net.IP {
+	switch a := peer.(type) {
+	case *net.IPAddr:
+		return a.IP
+	case *net.UDPAddr:
+		return a.IP
+	case nil:
+		return nil
+	default:
+		host, _, err := net.SplitHostPort(peer.String())
+		if err != nil {
+			return net.ParseIP(peer.String())
+		}
+		return net.ParseIP(host)
+	}
+}
+
+func sameIP(a, b net.IP) bool {
+	if a4, b4 := a.To4(), b.To4(); a4 != nil && b4 != nil {
+		return a4.Equal(b4)
+	}
+	return a.Equal(b)
 }
