@@ -1,0 +1,29 @@
+name: pingpal
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: 1
+section: net
+priority: optional
+maintainer: Sean McAdam
+description: ICMP monitor for multiple IPv4 hosts
+homepage: https://github.com/seanmcadam/PingPal
+license: GPL-2.0-only
+
+contents:
+  - src: ./dist/pingpal-${ARCH}
+    dst: /usr/bin/pingpal
+    expand: true
+    file_info:
+      mode: 0755
+
+scripts:
+  postinstall: ./packaging/postinstall.sh
+
+overrides:
+  deb:
+    recommends:
+      - libcap2-bin
+  rpm:
+    recommends:
+      - libcap

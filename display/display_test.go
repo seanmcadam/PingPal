@@ -153,6 +153,47 @@ func TestCompactErrAndClipLine(t *testing.T) {
 	}
 }
 
+func TestDrawFrameWritesClippedRowsInOneBuffer(t *testing.T) {
+	session := map[string]*latency.AddressRecord{
+		"9.9.9.9": {
+			PacketDQ: []latency.PacketRecord{{Latency: 12.5}},
+		},
+		"1.1.1.1": {},
+		"8.8.8.8": {
+			PacketDQ: []latency.PacketRecord{{Dropped: true}},
+		},
+	}
+
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 20, 2); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	got := buf.String()
+	want := "\x1b[H" +
+		clipLine(GenOutputString("1.1.1.1", session["1.1.1.1"]), 20) + "\x1b[K\r\n" +
+		clipLine(GenOutputString("8.8.8.8", session["8.8.8.8"]), 20) + "\x1b[K\r\n" +
+		"\x1b[J"
+	if got != want {
+		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
+	}
+	if strings.Contains(got, "9.9.9.9") {
+		t.Fatalf("drawFrame included a row past the terminal height: %q", got)
+	}
+}
+
+func TestDrawFrameZeroSizeClearsScreen(t *testing.T) {
+	session := map[string]*latency.AddressRecord{
+		"1.1.1.1": {},
+	}
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 0, 0); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	if got, want := buf.String(), "\x1b[H\x1b[J"; got != want {
+		t.Fatalf("drawFrame = %q, want %q", got, want)
+	}
+}
+
 func TestOrderedAddresses(t *testing.T) {
 	session := map[string]*latency.AddressRecord{
 		"9.9.9.9": {},

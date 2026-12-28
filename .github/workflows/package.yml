@@ -1,0 +1,109 @@
+name: Package
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version (defaults to git describe or v0.0.0-dev)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version
+        id: version
+        run: |
+          version="${{ github.event.inputs.version }}"
+          if [ -z "$version" ]; then
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              version="${{ github.ref_name }}"
+            else
+              version="$(git describe --tags --always 2>/dev/null || true)"
+            fi
+          fi
+          if [ -z "$version" ]; then
+            version="v0.0.0-dev"
+          fi
+          case "$version" in
+            v[0-9]*|[0-9]*) ;;
+            *) version="v0.0.0-dev" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Using version $version"
+
+      - name: Install nfpm and rpm
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          sudo apt-get update
+          sudo apt-get install -y rpm
+
+      - name: Build static binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/pingpal-${arch}" .
+            file "dist/pingpal-${arch}"
+            if [ "$arch" = amd64 ]; then
+              ldd_out="$(ldd "dist/pingpal-${arch}" 2>&1 || true)"
+              echo "$ldd_out"
+              echo "$ldd_out" | grep -q 'not a dynamic executable'
+            fi
+            file "dist/pingpal-${arch}" | grep -q 'statically linked'
+          done
+
+      - name: Build packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for arch in amd64 arm64; do
+            ARCH="$arch" nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+            ARCH="$arch" nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          done
+          ls -l dist
+
+      - name: Smoke-test packages
+        run: |
+          for deb in dist/*.deb; do
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb"
+            dpkg-deb -e "$deb" /tmp/deb-control
+            grep -q 'setcap cap_net_raw+ep /usr/bin/pingpal' /tmp/deb-control/postinst
+          done
+          for rpm in dist/*.rpm; do
+            rpm -qp --info "$rpm"
+            rpm -qpl "$rpm"
+            rpm -qp --scripts "$rpm" | grep -q 'setcap cap_net_raw+ep /usr/bin/pingpal'
+          done
+
+      - name: Write checksums
+        run: |
+          cd dist
+          sha256sum *.deb *.rpm > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: pingpal-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/gbin/goncurses"
 	"github.com/seanmcadam/PingPal/config"
 	"github.com/seanmcadam/PingPal/display"
 	"github.com/seanmcadam/PingPal/latency"
@@ -76,18 +75,6 @@ func run() int {
 		return 1
 	}
 
-	stdscr, err := goncurses.Init()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		return 1
-	}
-	defer goncurses.End()
-
-	goncurses.Echo(false)  // Don't echo input characters
-	goncurses.CBreak(true) // Don't wait for Enter key
-	goncurses.Cursor(0)    // Hide cursor
-	stdscr.Keypad(true)    // Enable special keys
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
@@ -109,13 +96,13 @@ func run() int {
 		}()
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		display.UpdateScreen(ctx, cancel, sessAddr, stdscr, &input.Settings)
-	}()
-
-	<-ctx.Done()
+	if err := display.UpdateScreen(ctx, cancel, sessAddr, &input.Settings); err != nil {
+		cancel()
+		wg.Wait()
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		return 1
+	}
+	cancel()
 	wg.Wait()
 	return 0
 }

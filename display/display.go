@@ -1,21 +1,31 @@
 package display
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
-	"github.com/gbin/goncurses"
 	"github.com/seanmcadam/PingPal/config"
 	"github.com/seanmcadam/PingPal/latency"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
-const maxErrRunes = 64
+const (
+	maxErrRunes     = 64
+	enterScreen     = "\x1b[?1049h\x1b[?25l"
+	leaveScreen     = "\x1b[?25h\x1b[?1049l"
+	keyPollInterval = 100 * time.Millisecond
+)
 
 type rowStats struct {
 	latest string
@@ -138,57 +148,153 @@ func orderedAddresses(session map[string]*latency.AddressRecord) []string {
 	return addrs
 }
 
-func drawFrame(stdscr *goncurses.Window, session map[string]*latency.AddressRecord) {
-	stdscr.Erase()
-	height, width := stdscr.MaxYX()
+func drawFrame(w io.Writer, session map[string]*latency.AddressRecord, width, height int) error {
+	var buf bytes.Buffer
+	buf.WriteString("\x1b[H")
 	row := 0
 	for _, addr := range orderedAddresses(session) {
 		if row >= height {
 			break
 		}
-		stdscr.MovePrint(row, 0, clipLine(GenOutputString(addr, session[addr]), width))
-		stdscr.ClearToEOL()
+		buf.WriteString(clipLine(GenOutputString(addr, session[addr]), width))
+		buf.WriteString("\x1b[K\r\n")
 		row++
 	}
-	if row < height {
-		stdscr.Move(row, 0)
-		stdscr.ClearToBottom()
-	}
-	stdscr.Refresh()
+	buf.WriteString("\x1b[J")
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
-func handleResize(stdscr *goncurses.Window) {
-	height, width := stdscr.MaxYX()
-	_ = goncurses.ResizeTerm(height, width)
-	stdscr.Clear()
+func terminalSize() (width, height int) {
+	width, height, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width <= 0 || height <= 0 {
+		return 80, 24
+	}
+	return width, height
 }
 
-func UpdateScreen(ctx context.Context, cancel context.CancelFunc, SessionAddresses map[string]*latency.AddressRecord, stdscr *goncurses.Window, sessConfig *config.SessionSettings) {
-	stdscr.Timeout(100)
-	refreshEvery := time.Duration(sessConfig.DisplayRefreshTimeS * uint64(time.Second))
-	nextRefresh := time.Time{}
-
-	redraw := func() {
-		drawFrame(stdscr, SessionAddresses)
-		nextRefresh = time.Now().Add(refreshEvery)
+func readKeys(ctx context.Context, stdinFD int, keys chan<- byte) {
+	wakeR, wakeW, err := os.Pipe()
+	if err != nil {
+		return
 	}
+	defer wakeR.Close()
+	defer wakeW.Close()
 
+	go func() {
+		<-ctx.Done()
+		_, _ = wakeW.Write([]byte{0})
+	}()
+
+	buf := make([]byte, 1)
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-
-		if !time.Now().Before(nextRefresh) {
-			redraw()
+		pfds := []unix.PollFd{
+			{Fd: int32(stdinFD), Events: unix.POLLIN},
+			{Fd: int32(wakeR.Fd()), Events: unix.POLLIN},
 		}
-
-		switch stdscr.GetChar() {
-		case 'q', 'Q':
-			cancel()
+		_, err := unix.Poll(pfds, int(keyPollInterval.Milliseconds()))
+		if err != nil {
+			if err == unix.EINTR {
+				continue
+			}
 			return
-		case goncurses.KEY_RESIZE:
-			handleResize(stdscr)
-			redraw()
+		}
+		if pfds[1].Revents&unix.POLLIN != 0 || ctx.Err() != nil {
+			return
+		}
+		if pfds[0].Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
+			return
+		}
+		if pfds[0].Revents&(unix.POLLIN|unix.POLLHUP) == 0 {
+			continue
+		}
+		n, err := unix.Read(stdinFD, buf)
+		if n > 0 {
+			select {
+			case keys <- buf[0]:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if err != nil && err != unix.EAGAIN && err != unix.EINTR {
+			return
+		}
+	}
+}
+
+func restoreTerminal(fd int, state *term.State, stdout io.Writer) {
+	_, _ = io.WriteString(stdout, leaveScreen)
+	if state != nil {
+		_ = term.Restore(fd, state)
+	}
+}
+
+// UpdateScreen draws the monitor until ctx is canceled or the user quits.
+func UpdateScreen(ctx context.Context, cancel context.CancelFunc, session map[string]*latency.AddressRecord, sessConfig *config.SessionSettings) error {
+	stdin := os.Stdin
+	stdout := os.Stdout
+	fd := int(stdin.Fd())
+
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return fmt.Errorf("enable raw terminal: %w", err)
+	}
+	defer restoreTerminal(fd, state, stdout)
+
+	if _, err := io.WriteString(stdout, enterScreen); err != nil {
+		return fmt.Errorf("enter alternate screen: %w", err)
+	}
+
+	resize := make(chan os.Signal, 1)
+	signal.Notify(resize, syscall.SIGWINCH)
+	defer signal.Stop(resize)
+
+	defer cancel()
+
+	keys := make(chan byte, 8)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		readKeys(ctx, fd, keys)
+	}()
+	defer func() {
+		cancel()
+		<-readerDone
+	}()
+
+	refreshEvery := time.Duration(sessConfig.DisplayRefreshTimeS * uint64(time.Second))
+	ticker := time.NewTicker(refreshEvery)
+	defer ticker.Stop()
+
+	redraw := func() error {
+		width, height := terminalSize()
+		return drawFrame(stdout, session, width, height)
+	}
+	if err := redraw(); err != nil {
+		return err
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-resize:
+			if err := redraw(); err != nil {
+				return err
+			}
+		case <-ticker.C:
+			if err := redraw(); err != nil {
+				return err
+			}
+		case k := <-keys:
+			switch k {
+			case 'q', 'Q', 0x03:
+				cancel()
+				return nil
+			}
 		}
 	}
 }
