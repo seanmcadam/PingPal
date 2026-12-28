@@ -15,7 +15,7 @@ func ParseFlagsWithValidation() (*Input, error) {
 	fs.Uint64Var(&settings.DisplayRefreshTimeS, "d", 1, "Display refresh rate in seconds (uint64)")
 	fs.Uint64Var(&settings.PktDropTimeS, "p", 300, "Time to average latency and packet loss across in seconds (uint64)")
 	fs.Uint64Var(&settings.LatencyCheckIntervalS, "l", 5, "Latency check interval seconds (uint64)")
-	fs.Uint64Var(&settings.ConnectionTimeoutS, "c", 120, "Connection timeout in seconds (uint64)")
+	fs.Uint64Var(&settings.ConnectionTimeoutS, "c", 2, "Connection timeout in seconds (uint64)")
 	fs.Var(&aFlag, "a", "IP address to monitor (string, repeatable)")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {

@@ -30,6 +30,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := latency.ICMPAvailable(); err != nil {
+		goncurses.End()
+		fmt.Printf("Error opening ICMP socket: %v\n", err)
+		os.Exit(1)
+	}
+
 	sessAddr := map[string]*latency.AddressRecord{}
 
 	for _, a := range input.Addresses {
