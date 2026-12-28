@@ -60,3 +60,7 @@ Rows are sorted by target name. Until the first probe is recorded, a row is the 
 - `q` / `Q` exits
 - `SIGINT` / `SIGTERM` exit
 - Terminal resize redraws the screen
+
+## License
+
+PingPal is licensed under the GNU General Public License v2.0 only (`GPL-2.0-only`). See [LICENSE](LICENSE).
