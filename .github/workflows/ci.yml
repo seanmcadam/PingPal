@@ -81,6 +81,11 @@ jobs:
           fingerprint="$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
           repo="$(mktemp -d)"
           packaging/build-repos.sh --repo-dir "$repo" --dist-dir dist --gpg-key "$fingerprint"
+          packaging/build-repos.sh --repo-dir "$repo" --dist-dir dist --gpg-key "$fingerprint"
+          if grep -E 'Release\.tmp|InRelease|Release\.gpg' "$repo/apt/dists/stable/Release"; then
+            echo "Release hashed stale signature or temp files" >&2
+            exit 1
+          fi
           gpgv --keyring "$repo/pingpal.gpg" "$repo/apt/dists/stable/InRelease"
           gpgv --keyring "$repo/pingpal.gpg" "$repo/rpm/x86_64/repodata/repomd.xml.asc" "$repo/rpm/x86_64/repodata/repomd.xml"
           apt_root="$(mktemp -d)"

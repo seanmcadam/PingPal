@@ -170,12 +170,15 @@ fi
 	cd "$REPO_DIR/apt"
 	for arch in amd64 arm64; do
 		packages="dists/stable/main/binary-${arch}/Packages"
-		dpkg-scanpackages --arch "$arch" pool >"$packages"
+		dpkg-scanpackages --multiversion --arch "$arch" pool >"$packages"
 		gzip -9nc "$packages" >"${packages}.gz"
 	done
 
-	# Write Release outside dists/stable so apt-ftparchive does not hash the
-	# Release file itself while it is being generated.
+	# Drop previous Release metadata so a repeat publish cannot hash stale
+	# signature files into the new Release. Write the temp file outside
+	# dists/stable so the temp file itself is never hashed either.
+	rm -f dists/stable/Release dists/stable/InRelease dists/stable/Release.gpg
+	release_tmp="$(mktemp)"
 	apt-ftparchive \
 		-o APT::FTPArchive::Release::Origin=PingPal \
 		-o APT::FTPArchive::Release::Label=PingPal \
@@ -183,8 +186,8 @@ fi
 		-o APT::FTPArchive::Release::Codename=stable \
 		-o APT::FTPArchive::Release::Architectures="amd64 arm64" \
 		-o APT::FTPArchive::Release::Components=main \
-		release dists/stable >dists/stable/Release.tmp
-	mv -f dists/stable/Release.tmp dists/stable/Release
+		release dists/stable >"$release_tmp"
+	mv -f "$release_tmp" dists/stable/Release
 )
 
 gpg_sign --clearsign --output "$REPO_DIR/apt/dists/stable/InRelease" "$REPO_DIR/apt/dists/stable/Release"
