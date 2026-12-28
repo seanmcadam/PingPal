@@ -1,0 +1,27 @@
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Mon, 28 Dec 2026 20:34:00 +0000
+Label: PingPal
+Origin: PingPal
+Suite: stable
+MD5Sum:
+ 8ca91194a051c760a348decfc0384c24              485 main/binary-amd64/Packages
+ 5b7a0398589261866bbeb6f42dfb6ac1              369 main/binary-amd64/Packages.gz
+ 14f03d7d671152491a644f75dbd0de6e              485 main/binary-arm64/Packages
+ 99078ef26117622772a1f113a4d852c2              370 main/binary-arm64/Packages.gz
+SHA1:
+ 36a7cb73e817f0154dfe8668d9106c3f09d2147b              485 main/binary-amd64/Packages
+ f23e2218e2d75ee1ad23b47b33674798f2782509              369 main/binary-amd64/Packages.gz
+ 793d3c8f03b49cc3112788f55c42b4f7516895bd              485 main/binary-arm64/Packages
+ e744a9d501b4460ce6bfd9c570a1bff9eca1cf9f              370 main/binary-arm64/Packages.gz
+SHA256:
+ d45d1a66c46d861cdac1d6f5f305e50b8c26c8a83dcb0d7bb880e5074e3233a6              485 main/binary-amd64/Packages
+ 73dd1350af592e348b171934d2b6d375c469671002a124aa0737967d1e4442fa              369 main/binary-amd64/Packages.gz
+ 2e1d3aa91717178a984a986ac196a6b722f8e185362f235c7f13dd8946e4e124              485 main/binary-arm64/Packages
+ 3c4c7bdd2e2a728d9fde477edd8b0075df0c499445d5b6196359209243803cc2              370 main/binary-arm64/Packages.gz
+SHA512:
+ 331a8c9d49f12a4a5b8cd5fdffa4401703e7c863a010e432604763d3d7d132ebb04e39a61c787204aa5c6f8a3743976ff62d0ebc01d0cfd3ddd9f99f5006bf8c              485 main/binary-amd64/Packages
+ 2e09337eecdb86513a8c92b098ff7b58f8ec4c2649f5438a10ff921c9321c75205783e5d71239a8c457c5a25c01792e635837253b7f7847c3ed8420215e861a8              369 main/binary-amd64/Packages.gz
+ 6e5c17da329af8123cb94daff0aa23e730661ce46a2d3423efdca905f33fddd7379460339382d6ede381972d16c06fab48914a64fda42c04d616a08686fef7b7              485 main/binary-arm64/Packages
+ 8e993d632034ed45aa6c1cf4a37cebbff990baaeff606a48936a72abaeab53fd6dc775002a1ee4b5b32adc3845e15cd609796deed625d0d08d108321703f8726              370 main/binary-arm64/Packages.gz
