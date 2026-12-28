@@ -242,7 +242,7 @@ func TestProbeRecordsSendAndResolveErrorsAsDropped(t *testing.T) {
 	})
 }
 
-func TestRecordProbeCountsTimeoutsAndErrors(t *testing.T) {
+func TestRecordProbeStoresTimeoutsAndErrors(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	rec := &AddressRecord{}
 	timeoutErr := fmt.Errorf("error receiving ICMP reply: %w", timeoutError{})
@@ -251,17 +251,14 @@ func TestRecordProbeCountsTimeoutsAndErrors(t *testing.T) {
 	recordProbe(rec, PacketRecord{TimeSent: now, Err: timeoutErr, Dropped: true}, 10, now)
 	recordProbe(rec, PacketRecord{TimeSent: now, Err: errors.New("error sending ICMP packet: boom"), Dropped: true}, 10, now)
 
-	if rec.PacketsSentSuccess != 3 {
-		t.Fatalf("PacketsSentSuccess = %d, want 3", rec.PacketsSentSuccess)
-	}
-	if rec.PacketsDropped != 2 {
-		t.Fatalf("PacketsDropped = %d, want 2", rec.PacketsDropped)
-	}
 	if len(rec.PacketDQ) != 3 {
 		t.Fatalf("queue len = %d, want 3", len(rec.PacketDQ))
 	}
 	if rec.PacketDQ[1].Err == nil || rec.PacketDQ[2].Err == nil {
 		t.Fatal("timeout and send errors were not stored on the packet records")
+	}
+	if !rec.PacketDQ[1].Dropped || !rec.PacketDQ[2].Dropped {
+		t.Fatal("timeout and send errors were not recorded as dropped")
 	}
 }
 
@@ -518,9 +515,6 @@ func TestMonitorLatencyCancelUnblocksSilentProbe(t *testing.T) {
 	defer rec.Lock.Unlock()
 	if len(rec.PacketDQ) != 0 {
 		t.Fatalf("cancellation recorded %d probe(s), want none", len(rec.PacketDQ))
-	}
-	if rec.PacketsDropped != 0 {
-		t.Fatalf("PacketsDropped = %d, want 0", rec.PacketsDropped)
 	}
 }
 

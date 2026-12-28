@@ -1,13 +1,21 @@
 package display
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/seanmcadam/PingPal/latency"
 )
 
 func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
+	timeoutErr := fmt.Errorf("error receiving ICMP reply: %w", os.ErrDeadlineExceeded)
+	permErr := errors.New("error creating ICMP listener: socket: operation not permitted")
+	longErr := errors.New("error resolving IP address: " + strings.Repeat("x", 80))
+
 	tests := []struct {
 		name    string
 		address string
@@ -15,24 +23,20 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 		want    string
 	}{
 		{
-			name:    "half the retained window lost is fifty percent",
+			name:    "trailing drop shows last successful latency",
 			address: "1.2.3.4",
 			record: &latency.AddressRecord{
-				PacketsSentSuccess: 1000,
-				PacketsDropped:     1,
 				PacketDQ: []latency.PacketRecord{
 					{Latency: 10},
-					{Dropped: true},
+					{Dropped: true, Err: timeoutErr},
 				},
 			},
-			want: "1.2.3.4 Latency: 0.000000 Avg Latency: 10.000000 Loss: 50.000000%",
+			want: "1.2.3.4 Latency: 10.000000 Avg Latency: 10.000000 Loss: 50.000000%",
 		},
 		{
-			name:    "average covers replies in the window and ignores lifetime loss",
+			name:    "average covers replies in the window",
 			address: "8.8.8.8",
 			record: &latency.AddressRecord{
-				PacketsSentSuccess: 4,
-				PacketsDropped:     2,
 				PacketDQ: []latency.PacketRecord{
 					{Latency: 10},
 					{Latency: 20},
@@ -58,32 +62,69 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 			address: "4.4.4.4",
 			record: &latency.AddressRecord{
 				PacketDQ: []latency.PacketRecord{
+					{Dropped: true, Err: timeoutErr},
+					{Dropped: true, Err: timeoutErr},
+				},
+			},
+			want: "4.4.4.4 Latency: timeout Avg Latency: n/a Loss: 100.000000%",
+		},
+		{
+			name:    "all dropped without stored errors still reports timeout",
+			address: "4.4.4.5",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
 					{Dropped: true},
 					{Dropped: true},
 				},
 			},
-			want: "4.4.4.4 Latency: 0.000000 Avg Latency: 0.000000 Loss: 100.000000%",
+			want: "4.4.4.5 Latency: timeout Avg Latency: n/a Loss: 100.000000%",
 		},
 		{
-			name:    "empty window ignores lifetime counters",
+			name:    "empty window with no records yet",
 			address: "10.0.0.1",
-			record: &latency.AddressRecord{
-				PacketsSentSuccess: 10,
-				PacketsDropped:     5,
-			},
-			want: "10.0.0.1",
+			record:  &latency.AddressRecord{},
+			want:    "10.0.0.1",
 		},
 		{
 			name:    "failed sends are not samples",
 			address: "10.0.0.2",
 			record: &latency.AddressRecord{
-				PacketsSentSuccess: 8,
-				PacketsDropped:     8,
 				PacketDQ: []latency.PacketRecord{
 					{Latency: 0},
 				},
 			},
 			want: "10.0.0.2",
+		},
+		{
+			name:    "probe error is shown on the row",
+			address: "10.0.0.3",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
+					{Dropped: true, Err: permErr},
+				},
+			},
+			want: "10.0.0.3 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 100.000000%",
+		},
+		{
+			name:    "latest probe error replaces a prior success",
+			address: "10.0.0.4",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
+					{Latency: 12.5},
+					{Dropped: true, Err: permErr},
+				},
+			},
+			want: "10.0.0.4 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: 12.500000 Loss: 50.000000%",
+		},
+		{
+			name:    "long probe errors are truncated",
+			address: "10.0.0.5",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
+					{Dropped: true, Err: longErr},
+				},
+			},
+			want: "10.0.0.5 Latency: error resolving IP address: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... Avg Latency: n/a Loss: 100.000000%",
 		},
 	}
 
@@ -94,6 +135,21 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 				t.Fatalf("got %q want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCompactErrAndClipLine(t *testing.T) {
+	if got := compactErr(errors.New("short")); got != "short" {
+		t.Fatalf("compactErr short = %q", got)
+	}
+	if got := clipLine("abcdef", 4); got != "abcd" {
+		t.Fatalf("clipLine = %q, want abcd", got)
+	}
+	if got := clipLine("ab", 4); got != "ab" {
+		t.Fatalf("clipLine short = %q", got)
+	}
+	if got := clipLine("abc", 0); got != "" {
+		t.Fatalf("clipLine zero width = %q", got)
 	}
 }
 
