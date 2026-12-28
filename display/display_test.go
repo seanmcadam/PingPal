@@ -23,7 +23,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 		want    string
 	}{
 		{
-			name:    "trailing drop shows last successful latency",
+			name:    "trailing drop shows timeout and keeps the successful average",
 			address: "1.2.3.4",
 			record: &latency.AddressRecord{
 				PacketDQ: []latency.PacketRecord{
@@ -31,7 +31,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: timeoutErr},
 				},
 			},
-			want: "1.2.3.4 Latency: 10.000000 Avg Latency: 10.000000 Loss: 50.000000%",
+			want: "1.2.3.4 Latency: timeout Avg Latency: 10.000000 Loss: 50.000000%",
 		},
 		{
 			name:    "average covers replies in the window",

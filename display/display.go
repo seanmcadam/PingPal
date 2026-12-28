@@ -40,8 +40,7 @@ func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 	}
 
 	var sent, dropped, samples int
-	var sum, lastOK float64
-	haveOK := false
+	var sum float64
 	for _, p := range packets {
 		if p.Dropped {
 			dropped++
@@ -52,8 +51,6 @@ func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 			sent++
 			sum += p.Latency
 			samples++
-			lastOK = p.Latency
-			haveOK = true
 		}
 	}
 
@@ -70,20 +67,14 @@ func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 		avg = fmt.Sprintf("%f", sum/float64(samples))
 	}
 	return rowStats{
-		latest: formatLatest(last, lastOK, haveOK),
+		latest: formatLatest(last),
 		avg:    avg,
 		loss:   100 * float64(dropped) / float64(sent),
 	}, true
 }
 
-func formatLatest(last latency.PacketRecord, lastOK float64, haveOK bool) string {
+func formatLatest(last latency.PacketRecord) string {
 	if probeFailed(last) {
-		if last.Err != nil && !isTimeoutErr(last.Err) {
-			return probeStatus(last)
-		}
-		if haveOK {
-			return fmt.Sprintf("%f", lastOK)
-		}
 		return probeStatus(last)
 	}
 	return fmt.Sprintf("%f", last.Latency)
