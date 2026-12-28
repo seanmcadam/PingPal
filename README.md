@@ -15,6 +15,13 @@ On Debian/Ubuntu:
 ```
 sudo apt-get install pkg-config libncurses-dev
 go build -o pingpal .
+go build -ldflags "-X main.version=v0.1.0" -o pingpal .
+```
+
+Unstamped builds report `dev`, or the module version when installed with `go install`. To embed a git tag:
+
+```
+go build -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o pingpal .
 ```
 
 ## Run
@@ -25,7 +32,7 @@ go build -o pingpal .
 ./pingpal -d 1 -l 5 -c 2 -p 300 1.1.1.1 example.com
 ```
 
-Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is required. `-a` is repeatable and may be combined with positional hosts. `-h` / `--help` prints flag usage and exits 0.
+Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is required. `-a` is repeatable and may be combined with positional hosts. `-h` / `--help` prints flag usage, including the version, and exits 0. `-version` prints the version and exits 0.
 
 ## Flags
 
@@ -36,6 +43,7 @@ Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is
 | `-l` | `5` | Probe interval in seconds |
 | `-c` | `2` | ICMP reply timeout in seconds |
 | `-p` | `300` | Averaging window for latency and loss, in seconds |
+| `-version` | | Print the version and exit |
 
 `-d`, `-l`, `-c`, and `-p` must be greater than 0.
 
@@ -70,6 +78,8 @@ Versions are cut with annotated git tags:
 ```
 git tag -a v0.1.0 -m "v0.1.0"
 ```
+
+Release builds embed that tag with `-ldflags "-X main.version=v0.1.0"`. `pingpal -version` and `pingpal -h` print the embedded version.
 
 ## License
 

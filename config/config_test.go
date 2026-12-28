@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -11,10 +12,40 @@ import (
 
 func parseArgs(t *testing.T, args ...string) (*Input, error) {
 	t.Helper()
+	return parseArgsVersion(t, "dev", args...)
+}
+
+func parseArgsVersion(t *testing.T, version string, args ...string) (*Input, error) {
+	t.Helper()
 	orig := os.Args
 	t.Cleanup(func() { os.Args = orig })
 	os.Args = append([]string{"pingpal"}, args...)
-	return ParseFlagsWithValidation()
+	return ParseFlagsWithValidation(version)
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = orig }()
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatalf("close stderr pipe: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read stderr: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("close stderr reader: %v", err)
+	}
+	return string(out)
 }
 
 func TestDefaultConnectionTimeoutIsTwoSeconds(t *testing.T) {
@@ -71,14 +102,41 @@ func TestParseFlagsRejectsEmptyTargetList(t *testing.T) {
 }
 
 func TestParseFlagsHelpReturnsErrHelp(t *testing.T) {
-	_, err := parseArgs(t, "-h")
+	var err error
+	usage := captureStderr(t, func() {
+		_, err = parseArgsVersion(t, "v0.1.0", "-h")
+	})
 	if !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("error = %v, want flag.ErrHelp", err)
 	}
+	if !strings.Contains(usage, "v0.1.0") {
+		t.Fatalf("usage = %q, want version v0.1.0", usage)
+	}
+	if !strings.Contains(usage, "PingPal v0.1.0") {
+		t.Fatalf("usage = %q, want PingPal v0.1.0", usage)
+	}
 
-	_, err = parseArgs(t, "--help")
+	usage = captureStderr(t, func() {
+		_, err = parseArgsVersion(t, "v0.1.0", "--help")
+	})
 	if !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("--help error = %v, want flag.ErrHelp", err)
+	}
+	if !strings.Contains(usage, "v0.1.0") {
+		t.Fatalf("--help usage = %q, want version v0.1.0", usage)
+	}
+}
+
+func TestParseFlagsVersionSucceedsWithNoTargets(t *testing.T) {
+	input, err := parseArgs(t, "-version")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if !input.ShowVersion {
+		t.Fatal("ShowVersion = false, want true")
+	}
+	if len(input.Addresses) != 0 {
+		t.Fatalf("Addresses = %v, want none", input.Addresses)
 	}
 }
 
