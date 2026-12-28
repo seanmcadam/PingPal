@@ -71,7 +71,7 @@ func run() int {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		display.UpdateScreen(ctx, cancel, &sessAddr, stdscr, &input.Settings)
+		display.UpdateScreen(ctx, cancel, sessAddr, stdscr, &input.Settings)
 	}()
 
 	<-ctx.Done()
