@@ -163,13 +163,13 @@ func handleResize(stdscr *goncurses.Window) {
 	stdscr.Clear()
 }
 
-func UpdateScreen(ctx context.Context, cancel context.CancelFunc, SessionAddresses *map[string]*latency.AddressRecord, stdscr *goncurses.Window, sessConfig *config.SessionSettings) {
+func UpdateScreen(ctx context.Context, cancel context.CancelFunc, SessionAddresses map[string]*latency.AddressRecord, stdscr *goncurses.Window, sessConfig *config.SessionSettings) {
 	stdscr.Timeout(100)
 	refreshEvery := time.Duration(sessConfig.DisplayRefreshTimeS * uint64(time.Second))
 	nextRefresh := time.Time{}
 
 	redraw := func() {
-		drawFrame(stdscr, *SessionAddresses)
+		drawFrame(stdscr, SessionAddresses)
 		nextRefresh = time.Now().Add(refreshEvery)
 	}
 

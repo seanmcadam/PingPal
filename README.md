@@ -1,18 +1,62 @@
 # PingPal
-Curses based multi-ip monitor tool
 
-Curses base - resizable text window
-(See top, atop, btop, mtr for reference)
+Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an interval and shown as one row of latest latency, windowed average latency, and windowed packet loss.
 
-Takes command line arguments (TBD) and the last arguments are host names and IP addresses of the targets
+## Build
 
-pingpal -v 1.2.3.4 2.3.4.5 3.4.5.6 4.5.6.7
+Requires:
 
-multiple screen display options
-1)
-Target | latency | ave latency
-2) 
-Target | visual line of latency times
+- Go (version in `go.mod`)
+- `pkg-config`
+- `libncurses-dev` (CGO dependency of `github.com/gbin/goncurses`)
 
-For reference look at: mtr, but only presenting the target IP not all of the hops
+On Debian/Ubuntu:
 
+```
+sudo apt-get install pkg-config libncurses-dev
+go build -o pingpal .
+```
+
+## Run
+
+```
+./pingpal [flags] host [host ...]
+./pingpal -a 1.1.1.1 -a 8.8.8.8
+./pingpal -d 1 -l 5 -c 2 -p 300 1.1.1.1 example.com
+```
+
+Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is required. `-a` is repeatable and may be combined with positional hosts. `-h` / `--help` prints flag usage and exits 0.
+
+## Flags
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-a` | | Target host (repeatable) |
+| `-d` | `1` | Display refresh interval in seconds |
+| `-l` | `5` | Probe interval in seconds |
+| `-c` | `2` | ICMP reply timeout in seconds |
+| `-p` | `300` | Averaging window for latency and loss, in seconds |
+
+`-d`, `-l`, `-c`, and `-p` must be greater than 0.
+
+## ICMP privileges
+
+PingPal first opens an unprivileged datagram ICMP socket (`udp4`). That succeeds when the process group ID is inside `net.ipv4.ping_group_range`. If `udp4` fails, it falls back to a raw `ip4:icmp` socket, which requires root or `CAP_NET_RAW`.
+
+## Display
+
+Rows are sorted by target name. Until the first probe is recorded, a row is the target name only. After that:
+
+```
+<target> Latency: <latest> Avg Latency: <avg> Loss: <pct>%
+```
+
+- `Latency` is the latest successful RTT in milliseconds. If the latest probe timed out or was dropped, the field is `timeout`. Other probe errors are shown truncated.
+- `Avg Latency` is the mean RTT of successful replies in the `-p` window, or `n/a` when none succeeded.
+- `Loss` is the percentage of probes in the window that were dropped.
+
+## Keys and signals
+
+- `q` / `Q` exits
+- `SIGINT` / `SIGTERM` exit
+- Terminal resize redraws the screen

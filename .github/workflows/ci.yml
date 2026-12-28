@@ -44,15 +44,13 @@ jobs:
         run: go test -race -cover ./...
 
       - name: Install staticcheck
-        run: go install honnef.co/go/tools/cmd/staticcheck@2024.1.1
+        run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 
       - name: Staticcheck
         run: staticcheck ./...
 
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
-      # Non-blocking until #12 bumps Go; 1.23.6 still reports stdlib advisories.
       - name: Govulncheck
-        continue-on-error: true
         run: govulncheck ./...
