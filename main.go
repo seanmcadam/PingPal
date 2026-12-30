@@ -18,6 +18,13 @@ import (
 	"github.com/seanmcadam/PingPal/latency"
 )
 
+var (
+	parseFlags     = config.ParseFlagsWithValidation
+	icmpAvailable  = latency.ICMPAvailable
+	monitorLatency = latency.MonitorLatency
+	updateScreen   = display.UpdateScreen
+)
+
 // version is stamped at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
@@ -58,7 +65,7 @@ func pickVersion(stamped, moduleVersion string, fromVCS bool) string {
 
 func run() int {
 	ver := resolveVersion(version)
-	input, err := config.ParseFlagsWithValidation(ver)
+	input, err := parseFlags(ver)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -72,7 +79,7 @@ func run() int {
 		return 0
 	}
 
-	if err := latency.ICMPAvailable(); err != nil {
+	if err := icmpAvailable(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error opening ICMP socket: %v\n", err)
 		return 1
 	}
@@ -94,11 +101,11 @@ func run() int {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			latency.MonitorLatency(ctx, k, v, &input.Settings)
+			monitorLatency(ctx, k, v, &input.Settings)
 		}()
 	}
 
-	if err := display.UpdateScreen(ctx, cancel, sessAddr, &input.Settings); err != nil {
+	if err := updateScreen(ctx, cancel, sessAddr, &input.Settings); err != nil {
 		cancel()
 		wg.Wait()
 		fmt.Fprintf(os.Stderr, "%v\n", err)
