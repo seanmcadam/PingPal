@@ -50,7 +50,7 @@ func GenOutputString(address string, record *latency.AddressRecord) string {
 	if !ok {
 		return address
 	}
-	return fmt.Sprintf("%s Latency: %s Avg Latency: %s Loss: %f%%", address, stats.latest, stats.avg, stats.loss)
+	return fmt.Sprintf("%s Latency: %s Avg Latency: %s Loss: %s", address, stats.latest, stats.avg, formatLoss(stats.loss))
 }
 
 func snapshotChart(record *latency.AddressRecord) ([]latency.Sample, int) {
@@ -112,7 +112,7 @@ func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 
 	avg := "n/a"
 	if samples > 0 {
-		avg = fmt.Sprintf("%f", sum/float64(samples))
+		avg = formatLatency(sum / float64(samples))
 	}
 	return rowStats{
 		latest: formatLatest(last),
@@ -125,7 +125,7 @@ func formatLatest(last latency.PacketRecord) string {
 	if probeFailed(last) {
 		return probeStatus(last)
 	}
-	return fmt.Sprintf("%f", last.Latency)
+	return formatLatency(last.Latency)
 }
 
 func probeFailed(p latency.PacketRecord) bool {
