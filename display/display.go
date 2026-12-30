@@ -44,6 +44,35 @@ func GenOutputString(address string, record *latency.AddressRecord) string {
 	return fmt.Sprintf("%s Latency: %s Avg Latency: %s Loss: %f%%", address, stats.latest, stats.avg, stats.loss)
 }
 
+func hostLine(address string, record *latency.AddressRecord, width int) string {
+	stats := GenOutputString(address, record)
+	samples, cap := snapshotChart(record)
+	if len(samples) == 0 {
+		return stats
+	}
+	remaining := width - len([]rune(stats)) - 1
+	if remaining <= 0 {
+		return stats
+	}
+	sparkW := remaining
+	if cap > 0 && cap < sparkW {
+		sparkW = cap
+	}
+	return stats + " " + renderSparkline(samples, sparkW, 0)
+}
+
+func snapshotChart(record *latency.AddressRecord) ([]latency.Sample, int) {
+	if record == nil {
+		return nil, 0
+	}
+	record.Lock.Lock()
+	defer record.Lock.Unlock()
+	if record.Samples == nil {
+		return nil, 0
+	}
+	return record.Samples.Snapshot(), record.Samples.Cap()
+}
+
 func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 	if len(packets) == 0 {
 		return rowStats{}, false
@@ -159,7 +188,7 @@ func drawFrame(w io.Writer, session map[string]*latency.AddressRecord, width, he
 		if row > 0 {
 			buf.WriteString("\r\n")
 		}
-		buf.WriteString(clipLine(GenOutputString(addr, session[addr]), width))
+		buf.WriteString(clipLine(hostLine(addr, session[addr], width), width))
 		buf.WriteString("\x1b[K")
 		row++
 	}

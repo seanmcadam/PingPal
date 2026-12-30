@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func parseArgs(t *testing.T, args ...string) (*Input, error) {
@@ -137,6 +138,62 @@ func TestParseFlagsVersionSucceedsWithNoTargets(t *testing.T) {
 	}
 	if len(input.Addresses) != 0 {
 		t.Fatalf("Addresses = %v, want none", input.Addresses)
+	}
+}
+
+func TestDefaultChartWindowIsTwoMinutes(t *testing.T) {
+	input, err := parseArgs(t, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if input.Settings.ChartWindow != 2*time.Minute {
+		t.Fatalf("ChartWindow = %s, want 2m", input.Settings.ChartWindow)
+	}
+}
+
+func TestParseFlagsAcceptsChartWindow(t *testing.T) {
+	input, err := parseArgs(t, "-window", "30s", "-l", "5", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if input.Settings.ChartWindow != 30*time.Second {
+		t.Fatalf("ChartWindow = %s, want 30s", input.Settings.ChartWindow)
+	}
+}
+
+func TestParseFlagsAcceptsChartWindowEqualToInterval(t *testing.T) {
+	input, err := parseArgs(t, "-window", "5s", "-l", "5", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if input.Settings.ChartWindow != 5*time.Second {
+		t.Fatalf("ChartWindow = %s, want 5s", input.Settings.ChartWindow)
+	}
+}
+
+func TestParseFlagsRejectsInvalidChartWindow(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "zero", args: []string{"-window", "0", "127.0.0.1"}, want: "greater than 0"},
+		{name: "negative", args: []string{"-window", "-1s", "127.0.0.1"}, want: "greater than 0"},
+		{name: "shorter than interval", args: []string{"-window", "1s", "-l", "5", "127.0.0.1"}, want: "probe interval"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseArgs(t, tc.args...)
+			if err == nil {
+				t.Fatalf("expected error for %v", tc.args)
+			}
+			if !strings.Contains(err.Error(), "-window") {
+				t.Fatalf("error = %q, want mention of -window", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

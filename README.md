@@ -1,6 +1,6 @@
 # PingPal
 
-Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an interval and shown as one row of latest latency, windowed average latency, and windowed packet loss.
+Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an interval and shown as one row of latest latency, windowed average latency, windowed packet loss, and an ASCII latency sparkline.
 
 ## Build
 
@@ -106,9 +106,10 @@ Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is
 | `-l` | `5` | Probe interval in seconds |
 | `-c` | `2` | ICMP reply timeout in seconds |
 | `-p` | `300` | Averaging window for latency and loss, in seconds |
+| `-window` | `2m` | Sparkline window as a duration (`2m`, `30s`, …) |
 | `-version` | | Print the version and exit |
 
-`-d`, `-l`, `-c`, and `-p` must be greater than 0.
+`-d`, `-l`, `-c`, and `-p` must be greater than 0. `-window` must be greater than 0 and at least as long as `-l`. The sparkline keeps `window / interval` samples per host (at least 1).
 
 ## ICMP privileges
 
@@ -119,12 +120,20 @@ PingPal first opens an unprivileged datagram ICMP socket (`udp4`). That succeeds
 Rows are sorted by target name. Until the first probe is recorded, a row is the target name only. After that:
 
 ```
-<target> Latency: <latest> Avg Latency: <avg> Loss: <pct>%
+<target> Latency: <latest> Avg Latency: <avg> Loss: <pct>% <sparkline>
 ```
 
 - `Latency` is the latest successful RTT in milliseconds. If the latest probe timed out or was dropped, the field is `timeout`. Other probe errors are shown truncated.
 - `Avg Latency` is the mean RTT of successful replies in the `-p` window, or `n/a` when none succeeded.
 - `Loss` is the percentage of probes in the window that were dropped.
+- The sparkline is one ASCII column per probe in the `-window` chart, newest on the right. Levels `_.-=^#` run from low to high RTT, auto-scaled to the max successful RTT for that host. `X` is a dropped probe. Unfilled slots are spaces. The sparkline is clipped to the terminal width.
+
+Example (`-window 10s -l 1`):
+
+```
+1.1.1.1 Latency: 12.000000 Avg Latency: 11.500000 Loss: 0.000000%   __.-==^^#
+192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.000000% XXXXXXXXXX
+```
 
 ## Keys and signals
 

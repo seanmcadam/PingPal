@@ -17,6 +17,13 @@ import (
 type AddressRecord struct {
 	Lock     sync.Mutex
 	PacketDQ []PacketRecord
+	Samples  *SampleRing
+}
+
+// NewAddressRecord returns a host record whose chart ring holds sampleCap
+// probes. sampleCap below 1 is treated as 1.
+func NewAddressRecord(sampleCap int) *AddressRecord {
+	return &AddressRecord{Samples: NewSampleRing(sampleCap)}
 }
 
 type PacketRecord struct {
@@ -152,6 +159,9 @@ func recordProbe(packets *AddressRecord, rec PacketRecord, pktDropTimeS uint64, 
 
 	packets.PacketDQ = append(packets.PacketDQ, rec)
 	packets.PacketDQ = trimPacketWindow(packets.PacketDQ, pktDropTimeS, now)
+	if packets.Samples != nil {
+		packets.Samples.Push(sampleFromPacket(rec))
+	}
 }
 
 // trimPacketWindow drops records sent at or before now-pktDropTimeS.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seanmcadam/PingPal/latency"
 )
@@ -205,6 +206,76 @@ func TestDrawFramePartialScreenClearsRowsBelow(t *testing.T) {
 		"\x1b[J"
 	if got != want {
 		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestDrawFrameShowsSparklineAndOmitsTrailingNewlineWhenFull(t *testing.T) {
+	ok := latency.NewAddressRecord(6)
+	ok.PacketDQ = []latency.PacketRecord{{Latency: 10}, {Latency: 20}, {Latency: 30}}
+	ok.Samples.Push(latency.Sample{RTT: 10 * time.Millisecond})
+	ok.Samples.Push(latency.Sample{RTT: 20 * time.Millisecond})
+	ok.Samples.Push(latency.Sample{RTT: 30 * time.Millisecond})
+
+	drop := latency.NewAddressRecord(6)
+	drop.PacketDQ = []latency.PacketRecord{{Dropped: true}, {Dropped: true}}
+	drop.Samples.Push(latency.Sample{Dropped: true})
+	drop.Samples.Push(latency.Sample{Dropped: true})
+
+	session := map[string]*latency.AddressRecord{
+		"1.1.1.1": ok,
+		"8.8.8.8": drop,
+	}
+
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 80, 2); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	got := buf.String()
+	want := "\x1b[H" +
+		clipLine(hostLine("1.1.1.1", session["1.1.1.1"], 80), 80) + "\x1b[K\r\n" +
+		clipLine(hostLine("8.8.8.8", session["8.8.8.8"], 80), 80) + "\x1b[K"
+	if got != want {
+		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
+	}
+	successSpark := renderSparkline(ok.Samples.Snapshot(), 6, 0)
+	dropSpark := renderSparkline(drop.Samples.Snapshot(), 6, 0)
+	if !strings.Contains(got, successSpark) {
+		t.Fatalf("drawFrame missing success sparkline %q in %q", successSpark, got)
+	}
+	if !strings.Contains(got, dropSpark) {
+		t.Fatalf("drawFrame missing drop sparkline %q in %q", dropSpark, got)
+	}
+	if strings.HasSuffix(got, "\r\n") {
+		t.Fatalf("full-screen frame ended with \\r\\n: %q", got)
+	}
+	if strings.Contains(got, "\x1b[J") {
+		t.Fatalf("full-screen frame cleared below the last row: %q", got)
+	}
+}
+
+func TestHostLineClipsSparklineToWidth(t *testing.T) {
+	rec := latency.NewAddressRecord(8)
+	rec.PacketDQ = []latency.PacketRecord{{Latency: 10}, {Latency: 40}}
+	rec.Samples.Push(latency.Sample{RTT: 10 * time.Millisecond})
+	rec.Samples.Push(latency.Sample{RTT: 40 * time.Millisecond})
+
+	full := hostLine("1.1.1.1", rec, 80)
+	wantSpark := renderSparkline(rec.Samples.Snapshot(), 8, 0)
+	if !strings.Contains(full, wantSpark) {
+		t.Fatalf("hostLine = %q, want sparkline %q", full, wantSpark)
+	}
+	clipped := clipLine(hostLine("1.1.1.1", rec, 20), 20)
+	if len([]rune(clipped)) != 20 {
+		t.Fatalf("clipped host line = %q, want width 20", clipped)
+	}
+	if got := hostLine("1.1.1.1", rec, 4); got != GenOutputString("1.1.1.1", rec) {
+		t.Fatalf("narrow hostLine = %q, want stats only", got)
+	}
+	if samples, cap := snapshotChart(nil); samples != nil || cap != 0 {
+		t.Fatalf("nil record snapshot = %v, %d", samples, cap)
+	}
+	if samples, cap := snapshotChart(&latency.AddressRecord{}); samples != nil || cap != 0 {
+		t.Fatalf("record without ring snapshot = %v, %d", samples, cap)
 	}
 }
 

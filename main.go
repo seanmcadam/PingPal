@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 
+	"time"
+
 	"github.com/seanmcadam/PingPal/config"
 	"github.com/seanmcadam/PingPal/display"
 	"github.com/seanmcadam/PingPal/latency"
@@ -81,10 +83,10 @@ func run() int {
 	defer cancel()
 
 	sessAddr := map[string]*latency.AddressRecord{}
+	sampleCap := latency.SampleCapacity(input.Settings.ChartWindow, time.Duration(input.Settings.LatencyCheckIntervalS)*time.Second)
 
 	for _, a := range input.Addresses {
-		newRec := latency.AddressRecord{}
-		sessAddr[a] = &newRec
+		sessAddr[a] = latency.NewAddressRecord(sampleCap)
 	}
 
 	var wg sync.WaitGroup
