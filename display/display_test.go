@@ -33,7 +33,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: timeoutErr},
 				},
 			},
-			want: "1.2.3.4 Latency: timeout Avg Latency: 10.0 ms Loss: 50.000000%",
+			want: "1.2.3.4 Latency: timeout Avg Latency: 10.0 ms Loss: 50.0%",
 		},
 		{
 			name:    "average covers replies in the window",
@@ -45,7 +45,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Latency: 30},
 				},
 			},
-			want: "8.8.8.8 Latency: 30.0 ms Avg Latency: 20.0 ms Loss: 0.000000%",
+			want: "8.8.8.8 Latency: 30.0 ms Avg Latency: 20.0 ms Loss: 0.0%",
 		},
 		{
 			name:    "drops are excluded from the average",
@@ -57,7 +57,19 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Latency: 30},
 				},
 			},
-			want: "9.9.9.9 Latency: 30.0 ms Avg Latency: 20.0 ms Loss: 33.333333%",
+			want: "9.9.9.9 Latency: 30.0 ms Avg Latency: 20.0 ms Loss: 33.3%",
+		},
+		{
+			name:    "two thirds loss rounds to one decimal",
+			address: "9.9.9.8",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
+					{Latency: 10},
+					{Dropped: true},
+					{Dropped: true},
+				},
+			},
+			want: "9.9.9.8 Latency: timeout Avg Latency: 10.0 ms Loss: 66.7%",
 		},
 		{
 			name:    "every retained packet dropped",
@@ -68,7 +80,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: timeoutErr},
 				},
 			},
-			want: "4.4.4.4 Latency: timeout Avg Latency: n/a Loss: 100.000000%",
+			want: "4.4.4.4 Latency: timeout Avg Latency: n/a Loss: 100.0%",
 		},
 		{
 			name:    "all dropped without stored errors still reports timeout",
@@ -79,7 +91,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true},
 				},
 			},
-			want: "4.4.4.5 Latency: timeout Avg Latency: n/a Loss: 100.000000%",
+			want: "4.4.4.5 Latency: timeout Avg Latency: n/a Loss: 100.0%",
 		},
 		{
 			name:    "empty window with no records yet",
@@ -105,7 +117,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Err: permErr},
 				},
 			},
-			want: "10.0.0.6 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 0.000000%",
+			want: "10.0.0.6 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 0.0%",
 		},
 		{
 			name:    "probe error is shown on the row",
@@ -115,7 +127,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: permErr},
 				},
 			},
-			want: "10.0.0.3 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 100.000000%",
+			want: "10.0.0.3 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 100.0%",
 		},
 		{
 			name:    "latest probe error replaces a prior success",
@@ -126,7 +138,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: permErr},
 				},
 			},
-			want: "10.0.0.4 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: 12.5 ms Loss: 50.000000%",
+			want: "10.0.0.4 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: 12.5 ms Loss: 50.0%",
 		},
 		{
 			name:    "long probe errors are truncated",
@@ -136,7 +148,7 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 					{Dropped: true, Err: longErr},
 				},
 			},
-			want: "10.0.0.5 Latency: error resolving IP address: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... Avg Latency: n/a Loss: 100.000000%",
+			want: "10.0.0.5 Latency: error resolving IP address: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... Avg Latency: n/a Loss: 100.0%",
 		},
 	}
 
@@ -173,7 +185,7 @@ func TestGenOutputStringFormatsLatencyWithOneDecimal(t *testing.T) {
 		},
 	}
 	got := GenOutputString("1.1.1.1", record)
-	want := "1.1.1.1 Latency: 12.4 ms Avg Latency: 12.3 ms Loss: 0.000000%"
+	want := "1.1.1.1 Latency: 12.4 ms Avg Latency: 12.3 ms Loss: 0.0%"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
@@ -203,8 +215,8 @@ func TestDrawFrameShowsFormattedLatencyRow(t *testing.T) {
 		t.Fatalf("rows = %d, want 2: %q", len(rows), buf.String())
 	}
 
-	wantOK := "1.1.1.1 Latency: 12.4 ms Avg Latency: 12.3 ms Loss: 0.000000%"
-	wantTimeout := "192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.000000%"
+	wantOK := "1.1.1.1 Latency: 12.4 ms Avg Latency: 12.3 ms Loss: 0.0%"
+	wantTimeout := "192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.0%"
 	if !strings.HasPrefix(rows[0], wantOK) {
 		t.Fatalf("success row = %q, want prefix %q", rows[0], wantOK)
 	}

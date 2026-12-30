@@ -64,3 +64,50 @@ func TestFormatLatencyMaxFloatOverflowPath(t *testing.T) {
 		t.Fatalf("MaxFloat64 format = %q, want a millisecond unit", got)
 	}
 }
+
+func TestFormatLoss(t *testing.T) {
+	tests := []struct {
+		name string
+		pct  float64
+		want string
+	}{
+		{name: "zero", pct: 0, want: "0.0%"},
+		{name: "negative zero", pct: math.Copysign(0, -1), want: "0.0%"},
+		{name: "one hundred", pct: 100, want: "100.0%"},
+		{name: "one third", pct: 100.0 / 3.0, want: "33.3%"},
+		{name: "two thirds", pct: 200.0 / 3.0, want: "66.7%"},
+		{name: "under 0.05 rounds to 0.0", pct: 0.049, want: "0.0%"},
+		{name: "just under 0.05", pct: 0.049999, want: "0.0%"},
+		{name: "exactly 0.05 rounds up", pct: 0.05, want: "0.1%"},
+		{name: "12.349 rounds down", pct: 12.349, want: "12.3%"},
+		{name: "12.35 rounds up", pct: 12.35, want: "12.4%"},
+		{name: "tiny value", pct: 0.04, want: "0.0%"},
+		{name: "negative clamped to zero", pct: -1, want: "0.0%"},
+		{name: "small negative clamped to zero", pct: -0.04, want: "0.0%"},
+		{name: "above 100 clamped", pct: 100.1, want: "100.0%"},
+		{name: "far above 100 clamped", pct: 250, want: "100.0%"},
+		{name: "NaN is n/a", pct: math.NaN(), want: "n/a"},
+		{name: "positive Inf is n/a", pct: math.Inf(1), want: "n/a"},
+		{name: "negative Inf is n/a", pct: math.Inf(-1), want: "n/a"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := formatLoss(tt.pct)
+			if got != tt.want {
+				t.Fatalf("formatLoss(%v) = %q, want %q", tt.pct, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormatLossNegativeAndOverflowAreClamped(t *testing.T) {
+	// Loss is a percentage of probes. Values outside 0-100 are clamped
+	// rather than rejected so the row still shows a one-decimal percent.
+	if got := formatLoss(-12.34); got != "0.0%" {
+		t.Fatalf("negative loss = %q, want 0.0%% (clamped)", got)
+	}
+	if got := formatLoss(133.3); got != "100.0%" {
+		t.Fatalf("loss above 100 = %q, want 100.0%% (clamped)", got)
+	}
+}

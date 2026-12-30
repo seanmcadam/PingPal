@@ -125,14 +125,14 @@ Rows are sorted by target name. Until the first probe is recorded, a row is the 
 
 - `Latency` is the latest successful RTT in milliseconds, rounded to one decimal place (for example `12.3 ms`). If the latest probe timed out or was dropped, the field is `timeout`. Other probe errors are shown truncated.
 - `Avg Latency` is the mean RTT of successful replies in the `-p` window, shown with the same one-decimal millisecond format, or `n/a` when none succeeded.
-- `Loss` is the percentage of probes in the window that were dropped.
+- `Loss` is the percentage of probes in the window that were dropped, rounded to one decimal place (for example `33.3%`).
 - The sparkline is one ASCII column per probe in the `-window` chart, newest on the right. Levels `_.-=^#` run from low to high RTT, auto-scaled to the max successful RTT for that host. `X` is a dropped probe. Unfilled slots are spaces. The sparkline is clipped to the terminal width.
 
 Example (`-window 10s -l 1`):
 
 ```
-1.1.1.1 Latency: 12.0 ms Avg Latency: 11.5 ms Loss: 0.000000%   __.-==^^#
-192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.000000%   XXXXXXXXXX
+1.1.1.1 Latency: 12.0 ms Avg Latency: 11.5 ms Loss: 0.0%   __.-==^^#
+192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.0%   XXXXXXXXXX
 ```
 
 ## Keys and signals
