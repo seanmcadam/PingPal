@@ -27,6 +27,15 @@ const (
 	keyPollInterval = 100 * time.Millisecond
 )
 
+var (
+	termMakeRaw  = term.MakeRaw
+	termRestore  = term.Restore
+	termGetSize  = term.GetSize
+	screenStdin  = func() *os.File { return os.Stdin }
+	screenStdout = func() io.Writer { return os.Stdout }
+	openWakePipe = os.Pipe
+)
+
 type rowStats struct {
 	latest string
 	avg    string
@@ -42,6 +51,35 @@ func GenOutputString(address string, record *latency.AddressRecord) string {
 		return address
 	}
 	return fmt.Sprintf("%s Latency: %s Avg Latency: %s Loss: %f%%", address, stats.latest, stats.avg, stats.loss)
+}
+
+func snapshotChart(record *latency.AddressRecord) ([]latency.Sample, int) {
+	if record == nil || record.Samples == nil {
+		return nil, 0
+	}
+	return record.Samples.Snapshot(), record.Samples.Cap()
+}
+
+func padRight(s string, width int) string {
+	n := len([]rune(s))
+	if n >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-n)
+}
+
+func frameSparkWidth(statsWidth, ringCap, termWidth int) int {
+	if ringCap <= 0 {
+		return 0
+	}
+	sparkW := termWidth - statsWidth - 1
+	if sparkW <= 0 {
+		return 0
+	}
+	if ringCap < sparkW {
+		return ringCap
+	}
+	return sparkW
 }
 
 func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
@@ -148,24 +186,53 @@ func orderedAddresses(session map[string]*latency.AddressRecord) []string {
 	return addrs
 }
 
+type frameRow struct {
+	stats   string
+	samples []latency.Sample
+	cap     int
+}
+
 func drawFrame(w io.Writer, session map[string]*latency.AddressRecord, width, height int) error {
+	addrs := orderedAddresses(session)
+	if height < 0 {
+		height = 0
+	}
+	if height < len(addrs) {
+		addrs = addrs[:height]
+	}
+
+	rows := make([]frameRow, 0, len(addrs))
+	statsWidth := 0
+	ringCap := 0
+	for _, addr := range addrs {
+		stats := GenOutputString(addr, session[addr])
+		samples, cap := snapshotChart(session[addr])
+		rows = append(rows, frameRow{stats: stats, samples: samples, cap: cap})
+		if n := len([]rune(stats)); n > statsWidth {
+			statsWidth = n
+		}
+		if cap > 0 && (ringCap == 0 || cap < ringCap) {
+			ringCap = cap
+		}
+	}
+	sparkW := frameSparkWidth(statsWidth, ringCap, width)
+
 	var buf bytes.Buffer
 	buf.WriteString("\x1b[H")
-	row := 0
-	for _, addr := range orderedAddresses(session) {
-		if row >= height {
-			break
-		}
-		if row > 0 {
+	for i, row := range rows {
+		if i > 0 {
 			buf.WriteString("\r\n")
 		}
-		buf.WriteString(clipLine(GenOutputString(addr, session[addr]), width))
+		line := row.stats
+		if sparkW > 0 {
+			line = padRight(row.stats, statsWidth) + " " + renderSparkline(row.samples, sparkW, 0)
+		}
+		buf.WriteString(clipLine(line, width))
 		buf.WriteString("\x1b[K")
-		row++
 	}
-	if row == 0 {
+	if len(rows) == 0 {
 		buf.WriteString("\x1b[J")
-	} else if row < height {
+	} else if len(rows) < height {
 		buf.WriteString("\r\n\x1b[J")
 	}
 	_, err := w.Write(buf.Bytes())
@@ -173,7 +240,7 @@ func drawFrame(w io.Writer, session map[string]*latency.AddressRecord, width, he
 }
 
 func terminalSize() (width, height int) {
-	width, height, err := term.GetSize(int(os.Stdout.Fd()))
+	width, height, err := termGetSize(int(os.Stdout.Fd()))
 	if err != nil || width <= 0 || height <= 0 {
 		return 80, 24
 	}
@@ -181,7 +248,7 @@ func terminalSize() (width, height int) {
 }
 
 func readKeys(ctx context.Context, stdinFD int, keys chan<- byte) {
-	wakeR, wakeW, err := os.Pipe()
+	wakeR, wakeW, err := openWakePipe()
 	if err != nil {
 		return
 	}
@@ -235,17 +302,17 @@ func readKeys(ctx context.Context, stdinFD int, keys chan<- byte) {
 func restoreTerminal(fd int, state *term.State, stdout io.Writer) {
 	_, _ = io.WriteString(stdout, leaveScreen)
 	if state != nil {
-		_ = term.Restore(fd, state)
+		_ = termRestore(fd, state)
 	}
 }
 
 // UpdateScreen draws the monitor until ctx is canceled or the user quits.
 func UpdateScreen(ctx context.Context, cancel context.CancelFunc, session map[string]*latency.AddressRecord, sessConfig *config.SessionSettings) error {
-	stdin := os.Stdin
-	stdout := os.Stdout
+	stdin := screenStdin()
+	stdout := screenStdout()
 	fd := int(stdin.Fd())
 
-	state, err := term.MakeRaw(fd)
+	state, err := termMakeRaw(fd)
 	if err != nil {
 		return fmt.Errorf("enable raw terminal: %w", err)
 	}

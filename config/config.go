@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 func ParseFlagsWithValidation(version string) (*Input, error) {
@@ -24,6 +25,7 @@ func ParseFlagsWithValidation(version string) (*Input, error) {
 	fs.Uint64Var(&settings.PktDropTimeS, "p", 300, "Time to average latency and packet loss across in seconds (uint64)")
 	fs.Uint64Var(&settings.LatencyCheckIntervalS, "l", 5, "Latency check interval seconds (uint64)")
 	fs.Uint64Var(&settings.ConnectionTimeoutS, "c", 2, "Connection timeout in seconds (uint64)")
+	fs.DurationVar(&settings.ChartWindow, "window", 2*time.Minute, "Latency chart window (duration)")
 	fs.Var(&aFlag, "a", "IP address to monitor (string, repeatable)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
@@ -53,8 +55,22 @@ func ParseFlagsWithValidation(version string) (*Input, error) {
 	if err := requirePositive("-p", "averaging window", settings.PktDropTimeS); err != nil {
 		return nil, err
 	}
+	if err := requirePositiveWindow(settings.ChartWindow, settings.LatencyCheckIntervalS); err != nil {
+		return nil, err
+	}
 
 	return &Input{Addresses: addresses, Settings: *settings}, nil
+}
+
+func requirePositiveWindow(window time.Duration, intervalS uint64) error {
+	if window <= 0 {
+		return fmt.Errorf("chart window (-window) must be greater than 0")
+	}
+	interval := time.Duration(intervalS) * time.Second
+	if window < interval {
+		return fmt.Errorf("chart window (-window) must be at least the probe interval (-l)")
+	}
+	return nil
 }
 
 func requirePositive(flagName, label string, value uint64) error {
@@ -75,6 +91,7 @@ type SessionSettings struct {
 	PktDropTimeS          uint64
 	LatencyCheckIntervalS uint64
 	ConnectionTimeoutS    uint64
+	ChartWindow           time.Duration
 }
 
 type StringSliceFlag []string

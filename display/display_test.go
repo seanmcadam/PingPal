@@ -3,10 +3,12 @@ package display
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seanmcadam/PingPal/latency"
 )
@@ -94,6 +96,16 @@ func TestGenOutputStringUsesWindowPercentageAndAverage(t *testing.T) {
 				},
 			},
 			want: "10.0.0.2",
+		},
+		{
+			name:    "error without drop flag still reports the probe error",
+			address: "10.0.0.6",
+			record: &latency.AddressRecord{
+				PacketDQ: []latency.PacketRecord{
+					{Err: permErr},
+				},
+			},
+			want: "10.0.0.6 Latency: error creating ICMP listener: socket: operation not permitted Avg Latency: n/a Loss: 0.000000%",
 		},
 		{
 			name:    "probe error is shown on the row",
@@ -205,6 +217,244 @@ func TestDrawFramePartialScreenClearsRowsBelow(t *testing.T) {
 		"\x1b[J"
 	if got != want {
 		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestDrawFrameShowsSparklineAndOmitsTrailingNewlineWhenFull(t *testing.T) {
+	ok := latency.NewAddressRecord(6)
+	ok.PacketDQ = []latency.PacketRecord{{Latency: 10}, {Latency: 20}, {Latency: 30}}
+	ok.Samples.Push(latency.Sample{RTT: 10 * time.Millisecond})
+	ok.Samples.Push(latency.Sample{RTT: 20 * time.Millisecond})
+	ok.Samples.Push(latency.Sample{RTT: 30 * time.Millisecond})
+
+	drop := latency.NewAddressRecord(6)
+	drop.PacketDQ = []latency.PacketRecord{{Dropped: true}, {Dropped: true}}
+	drop.Samples.Push(latency.Sample{Dropped: true})
+	drop.Samples.Push(latency.Sample{Dropped: true})
+
+	session := map[string]*latency.AddressRecord{
+		"1.1.1.1": ok,
+		"8.8.8.8": drop,
+	}
+
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 80, 2); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	got := buf.String()
+	statsWidth := len([]rune(GenOutputString("8.8.8.8", session["8.8.8.8"])))
+	if n := len([]rune(GenOutputString("1.1.1.1", session["1.1.1.1"]))); n > statsWidth {
+		statsWidth = n
+	}
+	sparkW := frameSparkWidth(statsWidth, 6, 80)
+	want := "\x1b[H" +
+		clipLine(padRight(GenOutputString("1.1.1.1", session["1.1.1.1"]), statsWidth)+" "+renderSparkline(ok.Samples.Snapshot(), sparkW, 0), 80) + "\x1b[K\r\n" +
+		clipLine(padRight(GenOutputString("8.8.8.8", session["8.8.8.8"]), statsWidth)+" "+renderSparkline(drop.Samples.Snapshot(), sparkW, 0), 80) + "\x1b[K"
+	if got != want {
+		t.Fatalf("drawFrame =\n%q\nwant\n%q", got, want)
+	}
+	successSpark := renderSparkline(ok.Samples.Snapshot(), 6, 0)
+	dropSpark := renderSparkline(drop.Samples.Snapshot(), 6, 0)
+	if !strings.Contains(got, successSpark) {
+		t.Fatalf("drawFrame missing success sparkline %q in %q", successSpark, got)
+	}
+	if !strings.Contains(got, dropSpark) {
+		t.Fatalf("drawFrame missing drop sparkline %q in %q", dropSpark, got)
+	}
+	if strings.HasSuffix(got, "\r\n") {
+		t.Fatalf("full-screen frame ended with \\r\\n: %q", got)
+	}
+	if strings.Contains(got, "\x1b[J") {
+		t.Fatalf("full-screen frame cleared below the last row: %q", got)
+	}
+}
+
+func visibleRows(frame string) []string {
+	frame = strings.TrimPrefix(frame, "\x1b[H")
+	frame = strings.TrimSuffix(frame, "\x1b[J")
+	frame = strings.ReplaceAll(frame, "\x1b[K", "")
+	frame = strings.TrimSuffix(frame, "\r\n")
+	if frame == "" {
+		return nil
+	}
+	return strings.Split(frame, "\r\n")
+}
+
+func TestDrawFrameAlignsSparklinesAcrossHosts(t *testing.T) {
+	short := latency.NewAddressRecord(6)
+	short.PacketDQ = []latency.PacketRecord{{Latency: 1}, {Latency: 2}}
+	short.Samples.Push(latency.Sample{RTT: 1 * time.Millisecond})
+	short.Samples.Push(latency.Sample{RTT: 2 * time.Millisecond})
+
+	long := latency.NewAddressRecord(6)
+	long.PacketDQ = []latency.PacketRecord{{Dropped: true}, {Latency: 40.5}}
+	long.Samples.Push(latency.Sample{Dropped: true})
+	long.Samples.Push(latency.Sample{RTT: 40500 * time.Microsecond})
+
+	session := map[string]*latency.AddressRecord{
+		"1.1.1.1":         short,
+		"192.168.100.200": long,
+	}
+
+	var buf strings.Builder
+	if err := drawFrame(&buf, session, 120, 4); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	rows := visibleRows(buf.String())
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2: %q", len(rows), buf.String())
+	}
+
+	statsWidth := 0
+	for _, addr := range []string{"1.1.1.1", "192.168.100.200"} {
+		if n := len([]rune(GenOutputString(addr, session[addr]))); n > statsWidth {
+			statsWidth = n
+		}
+	}
+	sparkW := frameSparkWidth(statsWidth, 6, 120)
+	if sparkW <= 0 {
+		t.Fatal("expected a positive sparkline width")
+	}
+
+	var starts []int
+	var widths []int
+	for _, row := range rows {
+		runes := []rune(row)
+		if len(runes) < statsWidth+1+sparkW {
+			t.Fatalf("row %q shorter than aligned stats+sparkline", row)
+		}
+		starts = append(starts, statsWidth+1)
+		widths = append(widths, sparkW)
+		spark := string(runes[statsWidth+1 : statsWidth+1+sparkW])
+		if len([]rune(spark)) != sparkW {
+			t.Fatalf("sparkline %q width %d, want %d", spark, len([]rune(spark)), sparkW)
+		}
+		if runes[statsWidth] != ' ' {
+			t.Fatalf("row %q missing pad before sparkline", row)
+		}
+	}
+	if starts[0] != starts[1] {
+		t.Fatalf("sparkline starts = %v, want the same column", starts)
+	}
+	if widths[0] != widths[1] {
+		t.Fatalf("sparkline widths = %v, want equal widths", widths)
+	}
+
+	var narrow strings.Builder
+	if err := drawFrame(&narrow, session, statsWidth, 4); err != nil {
+		t.Fatalf("narrow drawFrame: %v", err)
+	}
+	narrowRows := visibleRows(narrow.String())
+	wantNarrow := []string{
+		clipLine(GenOutputString("1.1.1.1", session["1.1.1.1"]), statsWidth),
+		clipLine(GenOutputString("192.168.100.200", session["192.168.100.200"]), statsWidth),
+	}
+	if !slices.Equal(narrowRows, wantNarrow) {
+		t.Fatalf("narrow rows = %q, want stats only %q", narrowRows, wantNarrow)
+	}
+}
+
+func TestSnapshotChartAndPadHelpers(t *testing.T) {
+	if samples, cap := snapshotChart(nil); samples != nil || cap != 0 {
+		t.Fatalf("nil record snapshot = %v, %d", samples, cap)
+	}
+	if samples, cap := snapshotChart(&latency.AddressRecord{}); samples != nil || cap != 0 {
+		t.Fatalf("record without ring snapshot = %v, %d", samples, cap)
+	}
+	if got := padRight("ab", 4); got != "ab  " {
+		t.Fatalf("padRight = %q", got)
+	}
+	if got := padRight("abcd", 2); got != "abcd" {
+		t.Fatalf("padRight longer = %q", got)
+	}
+	if got := frameSparkWidth(10, 0, 80); got != 0 {
+		t.Fatalf("zero cap spark width = %d", got)
+	}
+	if got := frameSparkWidth(10, 6, 10); got != 0 {
+		t.Fatalf("no remaining width = %d", got)
+	}
+	if got := frameSparkWidth(10, 6, 80); got != 6 {
+		t.Fatalf("capped spark width = %d, want 6", got)
+	}
+	if got := frameSparkWidth(10, 20, 16); got != 5 {
+		t.Fatalf("remaining spark width = %d, want 5", got)
+	}
+}
+
+func TestDrawFrameConcurrentProbeWrites(t *testing.T) {
+	rec := latency.NewAddressRecord(8)
+	session := map[string]*latency.AddressRecord{"1.1.1.1": rec}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			rec.Lock.Lock()
+			rec.PacketDQ = append(rec.PacketDQ, latency.PacketRecord{Latency: float64(i%9) + 1})
+			rec.Lock.Unlock()
+			rec.Samples.Push(latency.Sample{RTT: time.Duration(i%9+1) * time.Millisecond})
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		var buf strings.Builder
+		if err := drawFrame(&buf, session, 80, 4); err != nil {
+			t.Fatalf("drawFrame: %v", err)
+		}
+	}
+	<-done
+}
+
+func TestProbeStatusAndTimeoutHelpers(t *testing.T) {
+	if got := probeStatus(latency.PacketRecord{}); got != "n/a" {
+		t.Fatalf("probeStatus empty = %q, want n/a", got)
+	}
+	if isTimeoutErr(nil) {
+		t.Fatal("nil error reported as timeout")
+	}
+	if !isTimeoutErr(timeoutOnlyError{}) {
+		t.Fatal("Timeout() error was not treated as timeout")
+	}
+	if !isTimeoutErr(netTimeoutError{}) {
+		t.Fatal("net.Error timeout was not treated as timeout")
+	}
+	if isTimeoutErr(errors.New("plain")) {
+		t.Fatal("plain error reported as timeout")
+	}
+	if got := clipLine("abc", -1); got != "" {
+		t.Fatalf("clipLine negative width = %q", got)
+	}
+}
+
+type timeoutOnlyError struct{}
+
+func (timeoutOnlyError) Error() string { return "slow" }
+func (timeoutOnlyError) Timeout() bool { return true }
+
+type netTimeoutError struct{}
+
+func (netTimeoutError) Error() string   { return "i/o timeout" }
+func (netTimeoutError) Timeout() bool   { return true }
+func (netTimeoutError) Temporary() bool { return true }
+
+var _ net.Error = netTimeoutError{}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestDrawFrameWriteError(t *testing.T) {
+	err := drawFrame(errWriter{}, map[string]*latency.AddressRecord{"1.1.1.1": {}}, 80, 4)
+	if err == nil {
+		t.Fatal("expected write error")
+	}
+}
+
+func TestDrawFrameNegativeHeightClearsScreen(t *testing.T) {
+	var buf strings.Builder
+	if err := drawFrame(&buf, map[string]*latency.AddressRecord{"1.1.1.1": {}}, 80, -3); err != nil {
+		t.Fatalf("drawFrame: %v", err)
+	}
+	if got, want := buf.String(), "\x1b[H\x1b[J"; got != want {
+		t.Fatalf("drawFrame = %q, want %q", got, want)
 	}
 }
 
