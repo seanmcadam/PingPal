@@ -14,3 +14,19 @@ Priority: optional
 Homepage: https://github.com/seanmcadam/PingPal
 Description: ICMP monitor for multiple IPv4 hosts
 
+Package: pingpal
+Version: 0.2.0-1
+Architecture: arm64
+Maintainer: Sean McAdam
+Installed-Size: 2432
+Recommends: libcap2-bin
+Filename: pool/main/p/pingpal/pingpal_0.2.0-1_arm64.deb
+Size: 1027308
+MD5sum: 4ff56f8448966757dfa55274dd418a42
+SHA1: b63bf1ae1072bf29335064f6dc4058976b6f6b92
+SHA256: ddc8c9ec00bd367ce73061659f38f8d05945664bd920de6f745d7cdb0b415bf6
+Section: net
+Priority: optional
+Homepage: https://github.com/seanmcadam/PingPal
+Description: ICMP monitor for multiple IPv4 hosts
+
