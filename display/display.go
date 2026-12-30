@@ -112,7 +112,7 @@ func windowStats(packets []latency.PacketRecord) (rowStats, bool) {
 
 	avg := "n/a"
 	if samples > 0 {
-		avg = fmt.Sprintf("%f", sum/float64(samples))
+		avg = formatLatency(sum / float64(samples))
 	}
 	return rowStats{
 		latest: formatLatest(last),
@@ -125,7 +125,7 @@ func formatLatest(last latency.PacketRecord) string {
 	if probeFailed(last) {
 		return probeStatus(last)
 	}
-	return fmt.Sprintf("%f", last.Latency)
+	return formatLatency(last.Latency)
 }
 
 func probeFailed(p latency.PacketRecord) bool {
