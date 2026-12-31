@@ -27,6 +27,88 @@ func TestSampleCapacity(t *testing.T) {
 	}
 }
 
+func TestChartCapacity(t *testing.T) {
+	if got := ChartCapacity(2*time.Minute, 5*time.Second, 10); got != 24 {
+		t.Fatalf("window larger than chart = %d, want 24", got)
+	}
+	if got := ChartCapacity(10*time.Second, time.Second, 40); got != 40 {
+		t.Fatalf("chart wider than window = %d, want 40", got)
+	}
+	if got := ChartCapacity(10*time.Second, time.Second, 0); got != 10 {
+		t.Fatalf("zero chart width = %d, want 10", got)
+	}
+}
+
+func TestSampleRingGrowKeepsSamples(t *testing.T) {
+	r := NewSampleRing(3)
+	base := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		r.Push(Sample{At: base.Add(time.Duration(i) * time.Second), RTT: time.Duration(i+1) * time.Millisecond})
+	}
+	r.Grow(3)
+	r.Grow(2)
+	if r.Cap() != 3 {
+		t.Fatalf("Grow smaller changed cap to %d", r.Cap())
+	}
+	r.Grow(6)
+	if r.Cap() != 6 {
+		t.Fatalf("Cap after grow = %d, want 6", r.Cap())
+	}
+	got := r.Snapshot()
+	if len(got) != 3 {
+		t.Fatalf("len after grow = %d, want 3", len(got))
+	}
+	for i, wantRTT := range []time.Duration{3 * time.Millisecond, 4 * time.Millisecond, 5 * time.Millisecond} {
+		if got[i].RTT != wantRTT {
+			t.Fatalf("sample %d RTT = %s, want %s", i, got[i].RTT, wantRTT)
+		}
+	}
+	r.Push(Sample{RTT: 6 * time.Millisecond})
+	if r.Len() != 4 {
+		t.Fatalf("len after push into grown ring = %d, want 4", r.Len())
+	}
+
+	partial := NewSampleRing(4)
+	partial.Push(Sample{RTT: time.Millisecond})
+	partial.Push(Sample{RTT: 2 * time.Millisecond})
+	partial.Grow(8)
+	got = partial.Snapshot()
+	if len(got) != 2 || got[0].RTT != time.Millisecond || got[1].RTT != 2*time.Millisecond {
+		t.Fatalf("partial grow snapshot = %+v", got)
+	}
+
+	var nilRing *SampleRing
+	nilRing.Grow(8)
+}
+
+func TestSampleRingConcurrentGrowPushAndSnapshot(t *testing.T) {
+	r := NewSampleRing(8)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			r.Push(Sample{At: time.Now(), RTT: time.Duration(i) * time.Microsecond})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			_ = r.Snapshot()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			r.Grow(8 + i)
+		}
+	}()
+	wg.Wait()
+	if r.Cap() < 8 {
+		t.Fatalf("Cap = %d, want at least 8", r.Cap())
+	}
+}
+
 func TestNewSampleRingMinimumCapacity(t *testing.T) {
 	r := NewSampleRing(0)
 	if r.Cap() != 1 {

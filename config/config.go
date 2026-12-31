@@ -26,6 +26,8 @@ func ParseFlagsWithValidation(version string) (*Input, error) {
 	fs.Uint64Var(&settings.LatencyCheckIntervalS, "l", 5, "Latency check interval seconds (uint64)")
 	fs.Uint64Var(&settings.ConnectionTimeoutS, "c", 2, "Connection timeout in seconds (uint64)")
 	fs.DurationVar(&settings.ChartWindow, "window", 2*time.Minute, "Latency chart window (duration)")
+	fs.DurationVar(&settings.Threshold, "threshold", 100*time.Millisecond, "Latency color threshold (duration)")
+	fs.BoolVar(&settings.ChartASCII, "ascii", false, "Use ASCII sparkline characters")
 	fs.Var(&aFlag, "a", "IP address to monitor (string, repeatable)")
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 
@@ -58,6 +60,9 @@ func ParseFlagsWithValidation(version string) (*Input, error) {
 	if err := requirePositiveWindow(settings.ChartWindow, settings.LatencyCheckIntervalS); err != nil {
 		return nil, err
 	}
+	if err := requirePositiveDuration("-threshold", "latency color threshold", settings.Threshold); err != nil {
+		return nil, err
+	}
 
 	return &Input{Addresses: addresses, Settings: *settings}, nil
 }
@@ -80,6 +85,13 @@ func requirePositive(flagName, label string, value uint64) error {
 	return nil
 }
 
+func requirePositiveDuration(flagName, label string, value time.Duration) error {
+	if value <= 0 {
+		return fmt.Errorf("%s (%s) must be greater than 0", label, flagName)
+	}
+	return nil
+}
+
 type Input struct {
 	Settings    SessionSettings
 	Addresses   []string
@@ -92,6 +104,8 @@ type SessionSettings struct {
 	LatencyCheckIntervalS uint64
 	ConnectionTimeoutS    uint64
 	ChartWindow           time.Duration
+	Threshold             time.Duration
+	ChartASCII            bool
 }
 
 type StringSliceFlag []string

@@ -33,6 +33,16 @@ func SampleCapacity(window, interval time.Duration) int {
 	return n
 }
 
+// ChartCapacity is the ring size needed to fill a sparkline of chartWidth
+// columns while still retaining at least window/interval samples.
+func ChartCapacity(window, interval time.Duration, chartWidth int) int {
+	n := SampleCapacity(window, interval)
+	if chartWidth > n {
+		return chartWidth
+	}
+	return n
+}
+
 // NewSampleRing returns a ring that holds capacity samples. Capacity
 // below 1 is treated as 1.
 func NewSampleRing(capacity int) *SampleRing {
@@ -83,6 +93,10 @@ func (r *SampleRing) Snapshot() []Sample {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.snapshotLocked()
+}
+
+func (r *SampleRing) snapshotLocked() []Sample {
 	if r.n == 0 {
 		return nil
 	}
@@ -95,6 +109,24 @@ func (r *SampleRing) Snapshot() []Sample {
 		out[i] = r.buf[(start+i)%len(r.buf)]
 	}
 	return out
+}
+
+// Grow increases the ring to capacity, keeping existing samples.
+// A capacity that is not larger than the current size is ignored.
+func (r *SampleRing) Grow(capacity int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if capacity <= len(r.buf) {
+		return
+	}
+	snap := r.snapshotLocked()
+	r.buf = make([]Sample, capacity)
+	copy(r.buf, snap)
+	r.n = len(snap)
+	r.next = r.n % capacity
 }
 
 func sampleFromPacket(rec PacketRecord) Sample {

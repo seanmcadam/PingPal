@@ -1,6 +1,6 @@
 # PingPal
 
-Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an interval and shown as one row of latest latency, windowed average latency, windowed packet loss, and an ASCII latency sparkline.
+Curses-based ICMP monitor for multiple IPv4 hosts. Each target is probed on an interval and shown as one row of latest latency, windowed average latency, windowed packet loss, and a latency sparkline.
 
 ## Build
 
@@ -107,9 +107,11 @@ Targets are IPv4 addresses or hostnames resolved as IPv4. At least one target is
 | `-c` | `2` | ICMP reply timeout in seconds |
 | `-p` | `300` | Averaging window for latency and loss, in seconds |
 | `-window` | `2m` | Sparkline window as a duration (`2m`, `30s`, …) |
+| `-threshold` | `100ms` | Latency color threshold as a duration |
+| `-ascii` | | Use ASCII sparkline characters instead of UTF-8 blocks |
 | `-version` | | Print the version and exit |
 
-`-d`, `-l`, `-c`, and `-p` must be greater than 0. `-window` must be greater than 0 and at least as long as `-l`. The sparkline keeps `window / interval` samples per host (at least 1).
+`-d`, `-l`, `-c`, and `-p` must be greater than 0. `-window` must be greater than 0 and at least as long as `-l`. `-threshold` must be greater than 0. The sparkline ring keeps at least `window / interval` samples per host (at least 1). When the terminal is wide enough that the chart has more columns than that, the ring grows to the current chart width and keeps existing samples. Narrowing the terminal does not shrink the ring.
 
 ## ICMP privileges
 
@@ -120,19 +122,21 @@ PingPal first opens an unprivileged datagram ICMP socket (`udp4`). That succeeds
 Rows are sorted by target name. Until the first probe is recorded, a row is the target name only. After that:
 
 ```
-<target> Latency: <latest> Avg Latency: <avg> Loss: <pct>% <sparkline>
+<target> L: <latest> AvL: <avg> Loss: <pct>% <sparkline>
 ```
 
-- `Latency` is the latest successful RTT in milliseconds, rounded to one decimal place (for example `12.3 ms`). If the latest probe timed out or was dropped, the field is `timeout`. Other probe errors are shown truncated.
-- `Avg Latency` is the mean RTT of successful replies in the `-p` window, shown with the same one-decimal millisecond format, or `n/a` when none succeeded.
+- The target column is padded to the longest host name or IP in the frame. `L`, `AvL`, and `Loss` values are fixed-width and right-aligned so the columns line up. Widths are measured in runes.
+- `L` is the latest successful RTT in milliseconds, rounded to one decimal place (for example `12.3 ms`). If the latest probe timed out or was dropped, the field is `timeout`. Other probe errors are shown truncated.
+- `AvL` is the mean RTT of successful replies in the `-p` window, shown with the same one-decimal millisecond format, or `n/a` when none succeeded.
 - `Loss` is the percentage of probes in the window that were dropped, rounded to one decimal place (for example `33.3%`).
-- The sparkline is one ASCII column per probe in the `-window` chart, newest on the right. Levels `_.-=^#` run from low to high RTT, auto-scaled to the max successful RTT for that host. `X` is a dropped probe. Unfilled slots are spaces. The sparkline is clipped to the terminal width.
+- The sparkline uses every remaining column on the row, newest on the right. When there are fewer samples than columns, the left side is blank. Default levels `▁▂▃▄▅▆▇█` run from low to high RTT, auto-scaled to the max successful RTT for that host. `×` is a dropped probe. Unfilled slots are spaces. `-ascii` restores `_.-=^#` and `X`.
+- Color is used only when stdout is a terminal, `TERM` is set and not `dumb`, and `NO_COLOR` is unset. Drops, including `L: timeout`, are red. Successful replies above `-threshold` are yellow. Replies at or below the threshold are white. Escape sequences do not count toward row width.
 
 Example (`-window 10s -l 1`):
 
 ```
-1.1.1.1 Latency: 12.0 ms Avg Latency: 11.5 ms Loss: 0.0%   __.-==^^#
-192.0.2.1 Latency: timeout Avg Latency: n/a Loss: 100.0%   XXXXXXXXXX
+1.1.1.1   L: 12.0 ms AvL: 11.5 ms Loss:   0.0% ▁▂▃▄▅▆▇█
+192.0.2.1 L: timeout AvL:     n/a Loss: 100.0% ××××××××
 ```
 
 ## Keys and signals

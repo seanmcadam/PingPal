@@ -197,6 +197,56 @@ func TestParseFlagsRejectsInvalidChartWindow(t *testing.T) {
 	}
 }
 
+func TestDefaultThresholdAndASCII(t *testing.T) {
+	input, err := parseArgs(t, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if input.Settings.Threshold != 100*time.Millisecond {
+		t.Fatalf("Threshold = %s, want 100ms", input.Settings.Threshold)
+	}
+	if input.Settings.ChartASCII {
+		t.Fatal("ChartASCII defaulted to true")
+	}
+}
+
+func TestParseFlagsAcceptsThresholdAndASCII(t *testing.T) {
+	input, err := parseArgs(t, "-threshold", "50ms", "-ascii", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("ParseFlagsWithValidation: %v", err)
+	}
+	if input.Settings.Threshold != 50*time.Millisecond {
+		t.Fatalf("Threshold = %s, want 50ms", input.Settings.Threshold)
+	}
+	if !input.Settings.ChartASCII {
+		t.Fatal("ChartASCII = false, want true")
+	}
+}
+
+func TestParseFlagsRejectsInvalidThreshold(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "zero", args: []string{"-threshold", "0", "127.0.0.1"}},
+		{name: "negative", args: []string{"-threshold", "-1ms", "127.0.0.1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseArgs(t, tc.args...)
+			if err == nil {
+				t.Fatalf("expected error for %v", tc.args)
+			}
+			if !strings.Contains(err.Error(), "-threshold") {
+				t.Fatalf("error = %q, want mention of -threshold", err)
+			}
+			if !strings.Contains(err.Error(), "greater than 0") {
+				t.Fatalf("error = %q, want greater than 0", err)
+			}
+		})
+	}
+}
+
 func TestParseFlagsRejectsZeroIntervals(t *testing.T) {
 	cases := []struct {
 		name string
