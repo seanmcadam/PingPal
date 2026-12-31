@@ -15,7 +15,7 @@ const (
 	colorReset       = "\x1b[0m"
 	colorRed         = 31
 	colorYellow      = 33
-	colorWhite       = 37
+	colorNormal      = 39
 )
 
 type sparkStyle struct {
@@ -34,8 +34,9 @@ type sparkCell struct {
 // Successful RTTs map onto ▁▂▃▄▅▆▇█, or _.-=^# with ascii, using scale
 // as the high end; a scale of 0 auto-scales to the max successful RTT
 // in samples. Color, when enabled, marks drops red, replies above the
-// threshold yellow, and replies at or below it white. Escape sequences
-// are omitted from the returned width. The result is clipped to width.
+// threshold yellow, and replies at or below it in the default terminal
+// foreground. Escape sequences are omitted from the returned width.
+// The result is clipped to width.
 func renderSparkline(samples []latency.Sample, width int, scale time.Duration, style sparkStyle) string {
 	if width <= 0 {
 		return ""
@@ -94,7 +95,7 @@ func sparkColor(s latency.Sample, threshold time.Duration) int {
 	if s.RTT > threshold {
 		return colorYellow
 	}
-	return colorWhite
+	return colorNormal
 }
 
 func sgr(code int) string {
@@ -103,8 +104,8 @@ func sgr(code int) string {
 		return "\x1b[31m"
 	case colorYellow:
 		return "\x1b[33m"
-	case colorWhite:
-		return "\x1b[37m"
+	case colorNormal:
+		return "\x1b[39m"
 	default:
 		return colorReset
 	}

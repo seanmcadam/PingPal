@@ -130,7 +130,7 @@ Rows are sorted by target name. Until the first probe is recorded, a row is the 
 - `AvL` is the mean RTT of successful replies in the `-p` window, shown with the same one-decimal millisecond format, or `n/a` when none succeeded.
 - `Loss` is the percentage of probes in the window that were dropped, rounded to one decimal place (for example `33.3%`).
 - The sparkline uses every remaining column on the row, newest on the right. When there are fewer samples than columns, the left side is blank. Default levels `▁▂▃▄▅▆▇█` run from low to high RTT, auto-scaled to the max successful RTT for that host. `×` is a dropped probe. Unfilled slots are spaces. `-ascii` restores `_.-=^#` and `X`.
-- Color is used only when stdout is a terminal, `TERM` is set and not `dumb`, and `NO_COLOR` is unset. Drops, including `L: timeout`, are red. Successful replies above `-threshold` are yellow. Replies at or below the threshold are white. Escape sequences do not count toward row width.
+- Color is used only when stdout is a terminal, `TERM` is set and not `dumb`, and `NO_COLOR` is unset. Drops, including `L: timeout`, are red. Successful replies above `-threshold` are yellow. Replies at or below the threshold use the default terminal color. Escape sequences do not count toward row width.
 
 Example (`-window 10s -l 1`):
 

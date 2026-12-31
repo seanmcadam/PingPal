@@ -109,7 +109,7 @@ func TestRenderSparklineUTF8Golden(t *testing.T) {
 
 func TestRenderSparklineColorRunsAndThreshold(t *testing.T) {
 	samples := []latency.Sample{
-		sampleRTTTenths(1000), // 100.0 ms, white
+		sampleRTTTenths(1000), // 100.0 ms, default foreground
 		sampleRTTTenths(1001), // 100.1 ms, yellow
 		droppedSample(),
 		droppedSample(),
@@ -117,7 +117,7 @@ func TestRenderSparklineColorRunsAndThreshold(t *testing.T) {
 	}
 	style := sparkStyle{color: true, threshold: 100 * time.Millisecond}
 	got := renderSparkline(samples, 5, 0, style)
-	want := "\x1b[37m▇\x1b[33m█\x1b[31m××\x1b[37m▄"
+	want := "\x1b[39m▇\x1b[33m█\x1b[31m××\x1b[39m▄"
 	if got != want {
 		t.Fatalf("colored sparkline = %q, want %q", got, want)
 	}
@@ -181,5 +181,8 @@ func TestPaintSparklineEmptyAndSGRDefault(t *testing.T) {
 	}
 	if got := sgr(0); got != colorReset {
 		t.Fatalf("sgr(0) = %q, want reset", got)
+	}
+	if got := sgr(colorNormal); got != "\x1b[39m" {
+		t.Fatalf("sgr(colorNormal) = %q, want default foreground", got)
 	}
 }

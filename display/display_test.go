@@ -586,8 +586,11 @@ func TestDrawFrameASCIIAndColorThresholds(t *testing.T) {
 	}
 	got := colored.String()
 	rows := visibleRows(got)
-	if !strings.Contains(rows[0], "1.1.1.1") || !strings.Contains(rows[0], "\x1b[37m") {
-		t.Fatalf("100.0 ms row missing white: %q", rows[0])
+	if !strings.Contains(rows[0], "1.1.1.1") || !strings.Contains(rows[0], "\x1b[39m") {
+		t.Fatalf("100.0 ms row missing default foreground: %q", rows[0])
+	}
+	if strings.Contains(rows[0], "\x1b[37m") {
+		t.Fatalf("100.0 ms row still used SGR 37: %q", rows[0])
 	}
 	if strings.Contains(rows[0], "\x1b[33m") {
 		t.Fatalf("100.0 ms row used yellow: %q", rows[0])

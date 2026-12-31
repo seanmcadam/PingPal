@@ -341,7 +341,7 @@ func formatStats(row frameRow, layout frameLayout, style frameStyle) string {
 }
 
 func colorLatest(stats rowStats, width int, threshold time.Duration) string {
-	code := colorWhite
+	code := colorNormal
 	if stats.failed {
 		code = colorRed
 	} else if stats.latestRTT > threshold {
